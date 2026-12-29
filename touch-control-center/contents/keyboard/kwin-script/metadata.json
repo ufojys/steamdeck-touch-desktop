@@ -1,0 +1,6 @@
+{
+  "KPackageStructure": "KWin/Script",
+  "KPlugin": { "Id": "touch-keyboard-redirect", "Name": "스팀 키보드를 터치 키보드로 바꾸기", "Version": "1.0", "License": "MIT" },
+  "X-Plasma-API": "javascript",
+  "X-Plasma-MainScript": "code/main.js"
+}

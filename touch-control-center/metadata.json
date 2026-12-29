@@ -1,0 +1,13 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "local.touch.controlcenter",
+    "Name": "터치 제어 센터",
+    "Description": "시계를 누르면 설정, 백그라운드 앱, 달력이 열립니다",
+    "Icon": "preferences-system",
+    "Category": "Date and Time",
+    "Version": "1.0",
+    "License": "GPL-2.0-or-later"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
