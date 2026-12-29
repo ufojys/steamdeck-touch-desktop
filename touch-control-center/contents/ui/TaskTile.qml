@@ -3,7 +3,7 @@ import QtQuick.Effects
 import org.kde.kirigami as Kirigami
 
 // 작업 표시줄 아이콘 하나를 아이패드처럼 모서리가 둥근 네모로 그립니다. 원래 아이콘(icon)은 투명하게만 해 둡니다.
-// 네모를 꽉 채우는 아이콘은 모서리만 둥글게 자르고, 동그라미 같은 모양은 가장자리 색을 바깥으로 늘려 네모를 채웁니다.
+// 네모를 꽉 채우는 아이콘은 모서리만 둥글게 자르고, 동그라미 같은 모양은 가장자리 색을 바깥으로 늘려 흐리게 칠한 판에 올립니다.
 Item {
     id: tile
     required property Item icon
@@ -25,19 +25,27 @@ Item {
         opacity: mood === "attention" ? 0.6 : mood === "focus" ? 0.55 : mood === "minimized" ? 0.08 : mood === "normal" ? 0.16 : tile.frame && tile.frame.isHovered ? 0.1 : 0
         Behavior on opacity { NumberAnimation { duration: 150 } }
     }
-    Canvas {        // 아이콘 가장자리의 색을 방향마다 바깥으로 늘려 칠한 판
-        id: plate
-        anchors.fill: parent; visible: !tile.full && tile.edge.length > 0; renderTarget: Canvas.Image
-        onWidthChanged: requestPaint()
-        onPaint: {
-            const c = getContext("2d"), w = width, h = height, r = tile.corner, n = tile.edge.length
-            c.reset(); if (!n) return
-            c.beginPath(); c.roundedRect(0, 0, w, h, r, r); c.clip()
-            for (let i = 0; i < n; i++) {
-                const a = (i - 0.6) / n * 2 * Math.PI, b = (i + 1.1) / n * 2 * Math.PI
-                c.fillStyle = tile.edge[i]; c.beginPath(); c.moveTo(w / 2, h / 2); c.lineTo(w / 2 + w * Math.cos(a), h / 2 + w * Math.sin(a)); c.lineTo(w / 2 + w * Math.cos(b), h / 2 + w * Math.sin(b)); c.closePath(); c.fill()
+    // 아이콘 가장자리의 색을 방향마다 바깥으로 늘려 칠하고, 흐리게 한 뒤 살짝 어둡게 한 판
+    Item {
+        anchors.fill: parent; visible: !tile.full && tile.edge.length > 0
+        layer.enabled: visible; layer.smooth: true
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: mask; maskThresholdMin: 0.5; maskSpreadAtMin: 1 }
+        Canvas {
+            id: plate
+            anchors { fill: parent; margins: -Math.round(tile.width * 0.4) }      // 흐려도 가장자리가 비지 않게 네모보다 크게
+            visible: false; renderTarget: Canvas.Image
+            onWidthChanged: requestPaint()
+            onPaint: {
+                const c = getContext("2d"), w = width, h = height, n = tile.edge.length
+                c.reset(); if (!n) return
+                for (let i = 0; i < n; i++) {
+                    const a = (i - 0.6) / n * 2 * Math.PI, b = (i + 1.1) / n * 2 * Math.PI
+                    c.fillStyle = tile.edge[i]; c.beginPath(); c.moveTo(w / 2, h / 2); c.lineTo(w / 2 + w * Math.cos(a), h / 2 + w * Math.sin(a)); c.lineTo(w / 2 + w * Math.cos(b), h / 2 + w * Math.sin(b)); c.closePath(); c.fill()
+                }
             }
         }
+        MultiEffect { anchors.fill: plate; source: plate; autoPaddingEnabled: false; blurEnabled: true; blur: 1; blurMax: Math.max(8, Math.round(tile.width * 0.5)) }
+        Rectangle { anchors.fill: parent; color: "black"; opacity: 0.22 }
     }
     Item {
         id: face
@@ -53,7 +61,7 @@ Item {
             onSourceChanged: look.restart()
         }
     }
-    Item { id: mask; anchors.fill: parent; visible: false; layer.enabled: tile.full; Rectangle { anchors.fill: parent; radius: tile.corner } }
+    Item { id: mask; anchors.fill: parent; visible: false; layer.enabled: true; Rectangle { anchors.fill: parent; radius: tile.corner } }
 
     // 아이콘이 네모를 채우는 모양인지 한 번만 살펴봄
     Timer { id: look; interval: 250; running: true; onTriggered: art.grabToImage(r => { shot.keep = r; shot.source = r.url }, Qt.size(96, 96)) }
