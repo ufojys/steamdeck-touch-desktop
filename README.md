@@ -77,3 +77,27 @@ python3 ~/.local/share/plasma/plasmoids/local.touch.controlcenter/contents/code/
 ## 라이선스
 
 GPL-2.0-or-later. 시작 메뉴는 Connor Popp의 [Plasma Drawer](https://github.com/p-connor/plasma-drawer) 2.0.2(GPL-2.0-or-later)를 설치할 때 고쳐서 씁니다. 고치기 전 원본이 `third_party/`에 들어 있고, 고치는 내용은 `touch-control-center/contents/code/drawer.py`에 있습니다.
+
+## 유리 효과 (선택)
+
+작업 표시줄, 시작 메뉴, 제어 센터, 팝업, 화면 키보드, 일반 앱 창을 유리처럼 보이게 하는 KWin 효과입니다. 직접 만들었고(`glass/src`), 굴절과 밝기는 macOS 27의 리퀴드 글라스를 재서 맞췄습니다.
+
+- 켜기/끄기: 시작 메뉴 > 시스템 > **유리 효과 켜기/끄기**. 켤 때는 로그아웃했다가 다시 들어와야 하고, 끄면 바로 원래 화면입니다.
+- 유리 때문에 화면이 뜨지 못하거나 스팀OS 업데이트로 KWin 버전이 바뀌면 원래 화면으로 시작합니다. 버전이 바뀐 경우 `bash glass/build.sh`(컨테이너에서 빌드, 약 500MB 다운로드)와 `bash install.sh`를 실행하고 다시 켜세요.
+- 유리를 켠 채 KWin이 죽으면 다음 로그인까지 꺼지고, 7일 안에 두 번 그러면 다시 켤 때까지 꺼진 채로 둡니다.
+- 조절: `bash ~/touch-desktop-backup/files/glass/glass.sh set 이름=값` (바로 적용)
+
+| 이름 | 기본값 | 뜻 |
+|---|---|---|
+| Refraction, RefractionBand | 44, 20 | 가장자리에서 빛이 휘는 거리와 휘는 띠의 폭 |
+| Dispersion | 0.05 | 분광 (무지개빛) |
+| Reflection, Rim | 0.3, 0.6 | 바깥이 비치는 정도, 위아래 모서리의 빛 |
+| Blur | 7.5 | 큰 판의 흐림 (0이면 맑음) |
+| Base, Transmission, Saturation | 0.125, 0.8, 1.35 | 바탕 밝기, 투과율, 색의 진하기 |
+| Radius | 0 | 모서리 반지름 |
+| Apps | true | 일반 앱 창에도 적용 (false면 끔) |
+| AppDark, AppLight | 0.4, 0.8 | 어두운 앱, 밝은 앱의 바탕색을 남기는 정도 (1이면 비치지 않음) |
+| AppDim | 0.7 | 앱 창 뒤 유리의 밝기 |
+| AppExclude | (없음) | 유리로 하지 않을 앱 이름, 쉼표로 구분 |
+
+앱 창은 바탕색만 비치고 글자, 그림, 색이 있는 단추는 그대로입니다. 전체 화면인 창, 게임, 동영상 재생기, 그림 편집기에는 적용하지 않습니다. 브라우저 안의 동영상이나 사진은 구별할 수 없어 아주 어두운 부분이 비칠 수 있습니다.

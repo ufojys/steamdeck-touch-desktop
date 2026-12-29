@@ -13,6 +13,7 @@ systemctl --user stop touch-keyboard.service 2>/dev/null
 [ -f $C/code/feel.sh ] && bash $C/code/feel.sh remove
 [ -f $C/keyboard/steamx.sh ] && bash $C/keyboard/steamx.sh remove
 rm -rf "$HOME/.cache/touch-keyboard"   # 일본어 후보 색인과 키보드 설정
+[ -f $F/glass/glass.sh ] && bash $F/glass/glass.sh off quiet
 state restore
 sleep 1
 [ -f $C/code/desk.py ] && [ -f $B/original/desktop-icons.json ] && { python3 -I $C/code/desk.py remove; sleep 1; }      # 바탕화면 아이콘 배치
@@ -28,6 +29,6 @@ sleep 1
 systemctl --user restart plasma-plasmashell.service
 if [ ! -d $P/local.touch.controlcenter ] && { [ "$had" = True ] || [ ! -d $P/p-connor.plasma-drawer ]; }; then
   msg="처음 상태로 되돌렸습니다."; mv -f $B/original/settings.json $B/original/settings.used.json 2>/dev/null      # 다시 설치하면 그때 설정을 새로 기억함
-  rm -f ~/.local/share/applications/touch-desktop-restore.desktop
+  rm -f ~/.local/share/applications/touch-desktop-{restore,glass}.desktop
 else msg="일부 항목을 되돌리지 못했습니다."; fi
 echo "$msg"; [ "$1" = "--yes" ] || kdialog --title "처음 상태로 되돌리기" --msgbox "$msg"

@@ -1,0 +1,11 @@
+{
+    "KPlugin": {
+        "Category": "Appearance",
+        "Description": "Refracting, dispersing and reflecting glass behind panels and popups",
+        "Description[ko]": "패널과 팝업 뒤의 빛을 굴절·분광·반사하는 유리",
+        "EnabledByDefault": false,
+        "License": "GPL",
+        "Name": "Touch Glass",
+        "Name[ko]": "터치 유리"
+    }
+}

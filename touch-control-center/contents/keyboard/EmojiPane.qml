@@ -42,7 +42,7 @@ Item {
                 Timer { id: hold; interval: 400; onTriggered: rep.start() }
                 Timer { id: rep; interval: 55; repeat: true; onTriggered: pane.board.press({ a: "back" }) }
                 width: (tabs.width - 4 * (E.groups.length + 1)) / (E.groups.length + 2); height: pane.tabH; radius: 6
-                color: down && !hover ? "#569fcc" : !back && index === pane.tab ? "#34729a" : "#2a2e35"
+                color: down && !hover ? "#569fcc" : !back && index === pane.tab ? "#34729a" : pane.board.deepColor
                 Behavior on color { ColorAnimation { duration: 150 } }
                 scale: down ? 0.96 : hover ? 1.05 : 1
                 Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }

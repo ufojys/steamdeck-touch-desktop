@@ -10,7 +10,12 @@ Item {
     property var last: ({ l: null, r: null })       // 마지막 손 위치
     readonly property real reach: 1.15              // 패드 끝까지 가지 않아도 가장자리 키에 닿게
 
-    function start() { board.call("Pad", [], "", r => { if (r.isError) { retry.start(); return } handle(JSON.parse(String(board.plain(r.value)))); start() }) }
+    function start() { board.call("Pad", [], "", r => { if (r.isError) { retry.start(); return } safely(r.value); start() }) }
+    // 한 번의 오류로 트랙패드 전체가 멈추지 않게, 오류가 나면 누름 상태만 비우고 계속함
+    function safely(v) {
+        try { handle(JSON.parse(String(board.plain(v)))) }
+        catch (e) { console.warn("pads:", e); held = { l: null, r: null }; cur = { l: null, r: null }; left.pushed = right.pushed = false; repeat.name = "" }
+    }
     Timer { id: retry; interval: 1000; onTriggered: pads.start() }
     Component.onCompleted: start()
 
@@ -46,7 +51,7 @@ Item {
                 if (e[1]) {
                     if (e[2]) aim(s, e[2])
                     if (cur[s]) { held[s] = cur[s]; (s === "l" ? left : right).pushed = true; held[s].pressKey((s === "l" ? left : right).pt); board.call("Tick", [new board.dbus.string(s), new board.dbus.bool(true)], "(sb)", null) }
-                } else if (held[s]) { (s === "l" ? left : right).pushed = false; const k = held[s]; held[s] = null; if (k.releaseKey) k.releaseKey() }
+                } else if (held[s]) { (s === "l" ? left : right).pushed = false; const k = held[s]; held[s] = null; try { k.releaseKey() } catch (x) {} }      // 누르는 사이 사라진 버튼(후보, 이모지)일 수 있음
             } else button(e[0], e[1])
         }
         aim("l", m.l); aim("r", m.r)

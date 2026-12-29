@@ -12,7 +12,8 @@ DESKTOP, STEAM_UI, CHORD = "413080", "769", "443510"
 # ---------- 스팀 입력 배정 ----------
 def steam(url):
     if subprocess.run(["pgrep", "-x", "steam"], stdout=subprocess.DEVNULL).returncode: return   # 스팀을 새로 켜지 않음
-    subprocess.run(["steam", "steam://" + url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    try: subprocess.run(["steam", "steam://" + url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as x: print("steam:", x, file=sys.stderr)      # 스팀이 멈춰 있어도 나머지 되돌리기는 계속
 
 def capture():
     prev = DESKTOP
@@ -31,7 +32,8 @@ def restore():
     if not prev.isdigit(): prev = DESKTOP
     steam("close/keyboard")    # 스팀이 자기 키보드가 아직 열린 줄 알면 다음 X 버튼에 아무 반응이 없음
     steam("forceinputappid/" + prev); steam("forceinputappid/0")      # 0(강제 해제)만으로는 배정이 바로 돌아오지 않아 먼저 원래 앱을 지정
-    os.unlink(RUN)
+    try: os.unlink(RUN)
+    except OSError: pass
 
 # ---------- 컨트롤러 ----------
 def find():

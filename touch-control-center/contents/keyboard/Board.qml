@@ -9,6 +9,9 @@ import "romaji.js" as R
 Item {
     id: kb
     signal closeRequested()
+    property bool glass: false             // 유리 효과(glass/)가 켜져 있으면 바탕을 비우고 키를 반투명하게
+    readonly property color plainColor: glass ? Qt.rgba(1, 1, 1, 0.17) : "#3a3f47"      // 글자 키
+    readonly property color deepColor: glass ? Qt.rgba(0, 0, 0, 0.26) : "#2a2e35"       // 기능 키
     property string lang: "ko"            // ko, en, ja
     readonly property bool hangul: lang === "ko"
     readonly property bool japanese: lang === "ja"
@@ -40,7 +43,7 @@ Item {
     implicitHeight: Math.round(6 + 100 + 46 + 6 + keysH + 6)
     readonly property int usedHeight: Math.round(6 + box.want + (japanese ? 46 : 0) + 6 + keysH + 6)
     readonly property real topY: box.y - 6
-    Rectangle { x: 0; y: Math.round(kb.topY); width: parent.width; height: parent.height - y; color: "#1b1e23" }
+    Rectangle { x: 0; y: Math.round(kb.topY); width: parent.width; height: parent.height - y; color: kb.glass ? Qt.rgba(0, 0, 0, 0.36) : "#1b1e23" }
 
     // 입력 중인 칸의 글: 앱에서 읽은 내용(pre|post) 사이에, 그 뒤로 친 글(st)을 직접 이어 붙여 보여 줍니다.
     // live가 false면 앱이 글을 알려 주지 않는 것이므로 이 키보드로 친 글만 표시합니다.
@@ -393,7 +396,7 @@ Item {
         id: box
         x: 6; y: grid.y - 6 - kb.candH - height; width: parent.width - 6 * 2 - 2 * 58; radius: 8
         readonly property real want: Math.max(42, Math.min(100, kb.screenH * 0.8 - kb.keysH - (kb.japanese ? 46 : 0) - 18, tx.contentHeight + 14))   // 최대 세 줄, 앱을 다 가리지 않는 만큼만
-        color: "#0f1114"; border.color: hover ? "#8fd0f5" : "#569fcc"; border.width: 1
+        color: kb.glass ? Qt.rgba(0, 0, 0, 0.42) : "#0f1114"; border.color: hover ? "#8fd0f5" : "#569fcc"; border.width: 1
         height: want
         Behavior on height { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
         onHeightChanged: if (!hover) fl.follow()
@@ -415,7 +418,7 @@ Item {
                 id: tx
                 enabled: false      // 표시만 함. 누름은 TouchLayer가 받음
                 width: fl.width; readOnly: true; activeFocusOnPress: false; selectByMouse: false
-                wrapMode: TextEdit.Wrap; textFormat: TextEdit.PlainText; color: kb.holding ? "#878d95" : "white"; font.pixelSize: 19
+                wrapMode: TextEdit.Wrap; textFormat: TextEdit.PlainText; color: kb.holding ? (kb.glass ? "#b9bfc7" : "#878d95") : "white"; font.pixelSize: 19
                 text: kb.hide ? "●".repeat(kb.shown.length) : kb.shown
                 property bool placing: false      // select()가 textChanged를 다시 일으켜 끝없이 반복되지 않게
                 function place() { if (placing) return; placing = true; cursorPosition = Math.max(0, Math.min(kb.caret, length)); if (kb.selecting) select(Math.min(kb.sel0, length), cursorPosition); cursorVisible = true; placing = false; Qt.callLater(fl.follow) }
@@ -438,7 +441,7 @@ Item {
             required property int index
             width: Math.max(52, ct.implicitWidth + 28); height: 40; radius: 8
             readonly property bool candidate: true
-            color: index === kb.sel ? "#34729a" : "#2a2e35"
+            color: index === kb.sel ? "#34729a" : kb.deepColor
             Text { id: ct; anchors.centerIn: parent; text: parent.modelData; textFormat: Text.PlainText; color: "white"; font.pixelSize: 19; font.family: "Noto Sans CJK JP" }
             property bool hover: false
             function pressKey() { kb.commitJa(index) }
@@ -456,7 +459,7 @@ Item {
         function pressKey() { down = true }
         function releaseKey() { down = false; tapped() }
         function cancelKey() { down = false }
-        width: 52; height: 42; y: box.y + box.height - height; radius: 8; color: down && !hover ? "#569fcc" : "#3a3f47"      // 글 상자가 커져도 자판 바로 위에 고정
+        width: 52; height: 42; y: box.y + box.height - height; radius: 8; color: down && !hover ? "#569fcc" : kb.plainColor      // 글 상자가 커져도 자판 바로 위에 고정
         scale: down ? 0.96 : hover ? 1.05 : 1
         Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
         Text { anchors.centerIn: parent; text: parent.t; color: "white"; font.pixelSize: 14 }
@@ -530,7 +533,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: parent.height * at - height / 2
         textFormat: Text.PlainText; font.pixelSize: Math.round(kb.unit * 0.37)
-        color: active ? "white" : "#565d66"
+        color: active ? "white" : (kb.glass ? Qt.rgba(1, 1, 1, 0.62) : "#565d66")
         scale: active ? 1 : 0.68
         Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.InOutQuad } }
         Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.InOutQuad } }
@@ -570,7 +573,7 @@ Item {
                         readonly property bool lit: !ch && ((modelData.a === "shift" && kb.shift > 0) || (modelData.a === "caps" && kb.caps) || (modelData.a === "ctrl" && kb.ctrl) || (modelData.a === "alt" && kb.alt) || modelData.a === "emoji" && kb.emoji || modelData.a === kb.lang && !kb.emoji)
                         width: row.wOf(modelData)
                         height: kb.unit; radius: 6
-                        color: down && !hover ? "#569fcc" : lit ? "#34729a" : (ch && !["`", "\\"].includes(modelData[0])) || modelData.a === "space" ? "#3a3f47" : "#2a2e35"
+                        color: down && !hover ? "#569fcc" : lit ? "#34729a" : (ch && !["`", "\\"].includes(modelData[0])) || modelData.a === "space" ? kb.plainColor : kb.deepColor
                         property bool down: false
                         property bool hover: false          // 트랙패드 커서가 가리키는 중
                         scale: down ? 0.96 : hover ? 1.05 : 1

@@ -16,7 +16,7 @@ QtObject {
         width: Screen.width; height: board.implicitHeight
         color: "transparent"
         visible: true
-        Board { id: board; anchors.fill: parent; onCloseRequested: Qt.quit() }
+        Board { id: board; glass: Qt.application.arguments.includes("glass"); anchors.fill: parent; onCloseRequested: Qt.quit() }
         Pads { anchors.fill: parent; board: board }
     }
     property Window touch: Window {

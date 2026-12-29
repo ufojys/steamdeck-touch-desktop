@@ -214,7 +214,10 @@ loop = GLib.MainLoop()
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 bus.register_object("/Keyboard", Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], on_call, None, None)
 Gio.bus_own_name_on_connection(bus, "local.touch.Keyboard", Gio.BusNameOwnerFlags.NONE, None, lambda *a: loop.quit())
-ui = subprocess.Popen(["qml6", "-a", "widget", os.path.join(HERE, "Keyboard.qml")])
+def glass_on():      # 키보드에도 유리를 그려 주는 효과가 켜져 있는지 KWin에 물어봄
+    try: return bus.call_sync("org.kde.KWin", "/Effects", "org.kde.kwin.Effects", "supportInformation", GLib.Variant("(s)", ("touchglass",)), None, 0, 500, None).unpack()[0].find("keyboard: true") >= 0
+    except GLib.Error: return False
+ui = subprocess.Popen(["qml6", "-a", "widget", os.path.join(HERE, "Keyboard.qml")] + (["--", "glass"] if glass_on() else []))
 reader_start(); GLib.timeout_add(200, reader_tick)
 GLib.child_watch_add(GLib.PRIORITY_DEFAULT, ui.pid, lambda *a: loop.quit())
 GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, lambda *a: loop.quit())

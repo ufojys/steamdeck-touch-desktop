@@ -18,6 +18,7 @@ mkdir -p $B/original $B/files
 if [ -n "$first" ]; then for f in kwinrc kdeglobals plasmashellrc plasma-org.kde.plasma.desktop-appletsrc kwinoutputconfig.json; do cp -n ~/.config/$f $B/original/ 2>/dev/null; done; fi
 rm -rf $B/files/touch-control-center; cp -r touch-control-center $B/files/
 cp third_party/plasma-drawer-2.0.2.plasmoid $B/files/drawer.plasmoid
+rm -rf $B/files/glass; mkdir -p $B/files/glass; cp -r glass/{glass.sh,theme.py,kwin-version,plugins} $B/files/glass/
 cp scripts/state.py $B/files/; cp scripts/apply.sh scripts/restore.sh $B/; chmod +x $B/*.sh
 # 이미 터치용으로 바뀐 상태에서는 지금 설정을 "원래 설정"으로 기억하지 않음
 [ -d ~/.local/share/plasma/plasmoids/local.touch.controlcenter ] || python3 -I $B/files/state.py save || stop "지금 설정을 저장하지 못했습니다."
@@ -31,6 +32,14 @@ Exec=/bin/bash \"$B/restore.sh\"
 Terminal=false
 Categories=System;"
 mkdir -p ~/.local/share/applications; echo "$icon" > ~/.local/share/applications/touch-desktop-restore.desktop
+echo "[Desktop Entry]
+Type=Application
+Name=Glass On/Off
+Name[ko]=유리 효과 켜기/끄기
+Icon=preferences-desktop-effects
+Exec=/bin/bash \"$B/files/glass/glass.sh\" toggle
+Terminal=false
+Categories=System;" > ~/.local/share/applications/touch-desktop-glass.desktop
 D=$(xdg-user-dir DESKTOP 2>/dev/null); [ -n "$first" ] && [ -d "$D" ] && { echo "$icon" > "$D/restore-original-desktop.desktop"; chmod +x "$D/restore-original-desktop.desktop"; }
 
 bash $B/apply.sh || stop "적용하지 못했습니다. 되돌리려면: bash ~/touch-desktop-backup/restore.sh"

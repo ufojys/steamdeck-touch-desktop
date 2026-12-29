@@ -24,8 +24,10 @@ MultiPointTouchArea {
     function end(pts, ok) { for (const t of pts) {
         const a = acts[t.pointId]; if (!a) continue
         delete acts[t.pointId]
-        if (a.slide) { a.glide.release(Date.now()); if (ok && !a.moved && a.k && a.k.pressKey) a.k.pressKey(a.from) }
-        else if (ok || !a.k.cancelKey) a.k.releaseKey(); else a.k.cancelKey()
+        try {      // 누르는 사이 사라진 버튼이어도 나머지 손가락은 처리함
+            if (a.slide) { a.glide.release(Date.now()); if (ok && !a.moved && a.k && a.k.pressKey) a.k.pressKey(a.from) }
+            else if (ok || !a.k.cancelKey) a.k.releaseKey(); else a.k.cancelKey()
+        } catch (e) { console.warn("touch:", e) }
     } }
     onReleased: pts => end(pts, true)
     onCanceled: pts => end(pts, false)

@@ -1,0 +1,5 @@
+#pragma once
+static const char *const glassFrag = R"GLSL(@GLASS_FRAG@)GLSL";
+static const char *const gaussFrag = R"GLSL(@GAUSS_FRAG@)GLSL";
+static const char *const appVert = R"GLSL(@APP_VERT@)GLSL";
+static const char *const appFrag = R"GLSL(@APP_FRAG@)GLSL";

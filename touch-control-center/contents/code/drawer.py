@@ -66,7 +66,7 @@ EDITS = {
     ],
     "MenuRepresentation.qml": [
         ("Kicker.DashboardWindow {\n", "MenuWindow {\n"),
-        ("colorWithAlpha(drawerTheme.backgroundColor, plasmoid.configuration.backgroundOpacity / 100)", "colorWithAlpha(drawerTheme.backgroundColor, Math.max(0.97, plasmoid.configuration.backgroundOpacity / 100))"),      # 이 창은 뒤를 흐리게 할 수 없어 비치지 않게
+        ("colorWithAlpha(drawerTheme.backgroundColor, plasmoid.configuration.backgroundOpacity / 100)", "colorWithAlpha(drawerTheme.backgroundColor, root.glass ? 0.1 : Math.max(0.97, plasmoid.configuration.backgroundOpacity / 100))"),      # 유리 효과가 없으면 비치지 않게
         ("width: Math.min(Kirigami.Units.gridUnit * 32, root.width * 0.33)", "width: Math.min(Kirigami.Units.gridUnit * 44, root.width - side.width - 90)"),
         ("(root.width * 0.25) + (leftInset * 2)", "(root.width * 0.4) + (leftInset * 2)"),
         ("    readonly property bool searching: searchField.text != \"\"\n", "    readonly property bool searching: searchField.text != \"\"\n    property alias holdMenu: holdMenuItem\n"),
