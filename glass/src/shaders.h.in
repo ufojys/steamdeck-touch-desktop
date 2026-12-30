@@ -5,3 +5,4 @@ static const char *const appVert = R"GLSL(@APP_VERT@)GLSL";
 static const char *const appFrag = R"GLSL(@APP_FRAG@)GLSL";
 static const char *const probeVert = R"GLSL(@PROBE_VERT@)GLSL";
 static const char *const probeFrag = R"GLSL(@PROBE_FRAG@)GLSL";
+static const char *const morphFrag = R"GLSL(@MORPH_FRAG@)GLSL";

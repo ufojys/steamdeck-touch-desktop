@@ -65,6 +65,7 @@ EDITS = {
         ("    Kirigami.Icon {\n        id: buttonIcon\n\n        anchors.fill: parent\n", "    StartIcon { anchors.fill: parent; visible: !buttonIcon.visible; open: !!root.dashWindow && root.dashWindow.open; hover: mouseArea.containsMouse; down: mouseArea.pressed }\n\n    Kirigami.Icon {\n        id: buttonIcon\n        visible: root.useCustomButtonImage || plasmoid.configuration.icon !== \"start-here-kde\"        // 설정에서 다른 아이콘을 고르면 그것을 씀\n\n        anchors.fill: parent\n"),
     ],
     "MenuRepresentation.qml": [
+        ("i18n(\"Search\")", "\"검색\""),
         ("Kicker.DashboardWindow {\n", "MenuWindow {\n"),
         ("colorWithAlpha(drawerTheme.backgroundColor, plasmoid.configuration.backgroundOpacity / 100)", "colorWithAlpha(drawerTheme.backgroundColor, root.glass ? 0.1 : Math.max(0.97, plasmoid.configuration.backgroundOpacity / 100))"),      # 유리 효과가 없으면 비치지 않게
         ("            id: backgroundLoader\n", "            id: backgroundLoader\n            parent: root.contentItem; z: -1; opacity: root.shown\n"),

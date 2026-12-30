@@ -133,8 +133,9 @@ TouchGlass::TouchGlass()
     m_glass = ShaderManager::instance()->loadShaderFromCode(s_screenVert, glassFrag);
     m_gauss = ShaderManager::instance()->loadShaderFromCode(s_fullVert, gaussFrag);
     m_app = ShaderManager::instance()->loadShaderFromCode(appVert, appFrag);
+    m_morph = ShaderManager::instance()->loadShaderFromCode(appVert, morphFrag);
     m_probe = ShaderManager::instance()->loadShaderFromCode(probeVert, probeFrag);
-    if (!m_glass || !m_gauss || !m_app || !m_probe) {
+    if (!m_glass || !m_gauss || !m_app || !m_morph || !m_probe) {
         qWarning("touchglass: 셰이더를 만들지 못함");
         m_glass.reset();
         return;
@@ -145,6 +146,7 @@ TouchGlass::TouchGlass()
     m_collect.setInterval(12);
     connect(&m_collect, &QTimer::timeout, this, &TouchGlass::collect);
     m_clock.start();
+    m_since.start();
     const auto use = [this](EffectWindow *w) {
         // 패널, 시작 메뉴, 팝업을 여는 동안에는 쓰던 앱이 앞에 있는 것으로 봄
         if (w && !w->isDeleted() && w->window() && !w->isPopupWindow() && (w->isNormalWindow() || w->isDialog() || w->isUtility()) && layerScope(w).isEmpty() && !w->window()->resourceClass().endsWith(QLatin1String("plasmashell"))) {
@@ -194,6 +196,7 @@ TouchGlass::~TouchGlass()
     m_cols = Picture();
     m_probe.reset();
     m_app.reset();
+    m_morph.reset();
     m_glass.reset();
     m_gauss.reset();
 }
@@ -260,9 +263,21 @@ void TouchGlass::watch(EffectWindow *w)
             it->second.dirty = true;
         }
     });
-    connect(w, &EffectWindow::windowFrameGeometryChanged, this, [this, w]() {
+    connect(w, &EffectWindow::windowFrameGeometryChanged, this, [this, w](EffectWindow *, const RectF &old) {
+        if (const auto it = m_panes.find(w); it != m_panes.end() && it->second.app && old.size() != w->frameGeometry().size()) {
+            // 사이드바가 접히는 등 구획이 달라질 수 있음
+            Pane &pane = it->second;
+            if (!pane.hurry()) {
+                pane.now = true;
+                effects->makeOpenGLContextCurrent();
+                pane.probe.reset(); // 바뀌기 전 모습을 읽던 것은 버림
+            }
+            pane.sized.start();
+            pane.dirty = pane.stale = true;
+        }
         update(w);
     });
+    connect(w, &EffectWindow::windowMaximizedStateAboutToChange, this, &TouchGlass::keepBefore);
     connect(w, &EffectWindow::windowFullScreenChanged, this, [this, w]() {
         update(w);
     });
@@ -435,7 +450,7 @@ static bool isLight(const TouchLayout::Layout &l)
 }
 static const QVector4D s_lightTone(0.38, 0.6, 0, 0);
 
-void TouchGlass::shapeApp(EffectWindow *w, Pane &pane)
+Region TouchGlass::appShape(EffectWindow *w, const Pane &pane)
 {
     Region shape;
     if (pane.settled) {
@@ -443,7 +458,28 @@ void TouchGlass::shapeApp(EffectWindow *w, Pane &pane)
             shape += r.toAlignedRect();
         }
     }
-    if (shape == pane.shape) {
+    return shape;
+}
+
+// 그리는 도중에는 화면 구성을 바꿀 수 없으므로 다 그린 뒤에 맞춤
+void TouchGlass::shapeLater(EffectWindow *w)
+{
+    QTimer::singleShot(0, this, [this, target = QPointer<EffectWindow>(w)]() {
+        if (!target || target->isDeleted()) {
+            return;
+        }
+        if (const auto it = m_panes.find(target); it != m_panes.end() && it->second.app) {
+            it->second.shape = Region(); // 아래에서 새로 정하게 함
+            shapeApp(target, it->second);
+            target->addRepaintFull();
+        }
+    });
+}
+
+void TouchGlass::shapeApp(EffectWindow *w, Pane &pane)
+{
+    const Region shape = appShape(w, pane);
+    if (shape == pane.shape && shape.isEmpty() == !pane.item) {
         return;
     }
     pane.shape = shape;
@@ -462,22 +498,21 @@ void TouchGlass::shapeApp(EffectWindow *w, Pane &pane)
 // 창의 가로줄과 세로줄 몇 개를 그래픽 카드에서 읽어 오기 시작함 (기다리지 않음)
 void TouchGlass::look(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, Pane &pane, WindowPaintData &data)
 {
-    const int wait = pane.settled ? 400 : 60;
+    const int wait = !pane.settled ? 60 : pane.hurry() ? 30 : 400;
     if (!pane.dirty || pane.probe || effects->activeFullScreenEffect()) {
         return;
     }
-    if (pane.looked.isValid() && pane.looked.elapsed() < wait) {
-        if (!pane.waiting) {
-            pane.waiting = true;
-            QTimer::singleShot(wait - int(pane.looked.elapsed()) + 5, this, [this, target = QPointer<EffectWindow>(w)]() {
+    if (!pane.now && pane.looked.isValid() && pane.looked.elapsed() < wait) {
+        const int rest = wait - int(pane.looked.elapsed()) + 5;
+        const qint64 now = m_since.elapsed();
+        if (pane.due <= now || pane.due > now + rest + 5) { // 더 늦게 보려던 것이 있어도 앞당김
+            pane.due = now + rest;
+            QTimer::singleShot(rest, this, [this, target = QPointer<EffectWindow>(w)]() {
                 if (!target) {
                     return;
                 }
-                if (const auto it = m_panes.find(target); it != m_panes.end()) {
-                    it->second.waiting = false;
-                    if (it->second.dirty) {
-                        target->addRepaintFull();
-                    }
+                if (const auto it = m_panes.find(target); it != m_panes.end() && it->second.dirty) {
+                    target->addRepaintFull();
                 }
             });
         }
@@ -487,7 +522,12 @@ void TouchGlass::look(const RenderTarget &renderTarget, const RenderViewport &vi
     const int width = std::lround(w->width() * scale), height = std::lround(w->height() * scale);
     constexpr int lines = TouchLayout::s_lines;
     if (width < 200 || height < 120 || width > 8192 || height > 8192 || !m_rows.make(GL_RGBA8, QSize(width, lines), 1) || !m_cols.make(GL_RGBA8, QSize(lines, height), 1)) {
-        pane.dirty = false;
+        pane.dirty = pane.now = false;
+        if (pane.stale) { // 아주 작아진 창은 전부 불투명하게
+            pane.stale = false;
+            pane.layout = {};
+            shapeLater(w);
+        }
         return;
     }
     pane.dirty = false;
@@ -504,7 +544,12 @@ void TouchGlass::look(const RenderTarget &renderTarget, const RenderViewport &vi
         ShaderBinder binder(m_probe.get());
         m_probe->setUniform("frame", QVector2D(width, height));
     }
-    setShader(w, m_probe.get());
+    const bool fading = pane.faded.isValid();
+    if (fading) {
+        gather(w, pane.whole, 1); // 겹쳐 있는 이전 모습은 빼고 봄
+    } else {
+        setShader(w, m_probe.get());
+    }
     qintptr offset = 0;
     for (Picture *picture : {&m_rows, &m_cols}) {
         EglContext::currentContext()->pushFramebuffer(picture->fbo.get());
@@ -512,7 +557,11 @@ void TouchGlass::look(const RenderTarget &renderTarget, const RenderViewport &vi
         glClear(GL_COLOR_BUFFER_BIT);
         WindowPaintData flat = data;
         flat.setOpacity(1);
-        OffscreenEffect::drawWindow(renderTarget, viewport, w, PAINT_WINDOW_TRANSFORMED, Region::infinite(), flat);
+        if (fading) {
+            show(renderTarget, viewport, w, pane, m_probe.get(), Region::infinite(), flat);
+        } else {
+            OffscreenEffect::drawWindow(renderTarget, viewport, w, PAINT_WINDOW_TRANSFORMED, Region::infinite(), flat);
+        }
         const QSize size = picture->texture->size();
         glBindBuffer(GL_PIXEL_PACK_BUFFER, probe->buffer);
         glPixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -521,10 +570,77 @@ void TouchGlass::look(const RenderTarget &renderTarget, const RenderViewport &vi
         offset += qintptr(size.width()) * size.height() * 4;
         EglContext::currentContext()->popFramebuffer();
     }
-    setShader(w, m_app.get());
+    if (!fading) {
+        setShader(w, m_app.get());
+    }
     probe->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     pane.probe = std::move(probe);
     m_collect.start();
+}
+
+// 최대화 효과는 창의 이전 모습을 새 모습에 겹쳐 서서히 없앰. OffscreenEffect는 그 진행 정도를 넘겨주지 않아
+// 이전 모습만 담긴 그림을 계속 쓰므로, 전환 동안에는 창을 직접 모아 그림. progress가 0이면 이전 모습만, 1이면 새 모습만
+void TouchGlass::gather(EffectWindow *w, Shot &shot, double progress)
+{
+    const double scale = w->screen()->scale();
+    const RectF area = snapToPixels(w->expandedGeometry(), scale);
+    const RectF frame = snapToPixels(w->frameGeometry(), scale);
+    shot.frame = frame.size() * scale;
+    shot.margin = (frame.topLeft() - area.topLeft()) * scale;
+    if (!shot.picture.make(GL_RGBA8, (area.size() * scale).toSize(), 1)) {
+        return;
+    }
+    const RenderTarget target(shot.picture.fbo.get());
+    const RenderViewport viewport(area, scale, target, QPoint());
+    EglContext::currentContext()->pushFramebuffer(shot.picture.fbo.get());
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    WindowPaintData data;
+    data.setOpacity(1);
+    data.setCrossFadeProgress(progress);
+    effects->drawWindow(target, viewport, w, PAINT_WINDOW_TRANSFORMED | PAINT_WINDOW_TRANSLUCENT, Region::infinite(), data);
+    EglContext::currentContext()->popFramebuffer();
+}
+
+// 모아 둔 창을 그림 (OffscreenEffect가 그리는 것과 같은 자리와 방식)
+void TouchGlass::show(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, const Pane &pane, GLShader *shader, const Region &deviceRegion, const WindowPaintData &data)
+{
+    GLTexture *const texture = pane.whole.picture.texture.get();
+    if (!texture) {
+        return;
+    }
+    const double scale = viewport.scale();
+    const RectF area = snapToPixels(w->expandedGeometry(), scale), frame = snapToPixels(w->frameGeometry(), scale);
+    const RectF r((area.x() - frame.x()) * scale, (area.y() - frame.y()) * scale, area.width() * scale, area.height() * scale);
+    const QMatrix4x4 turn = texture->matrix(NormalizedCoordinates);
+    const auto at = [&](double x, double y) {
+        return GLVertex2D{QVector2D(std::round(r.x() + r.width() * x), std::round(r.y() + r.height() * y)), QVector2D(turn.map(QPointF(x, y)))};
+    };
+    GLVertexBuffer *vbo = GLVertexBuffer::streamingBuffer();
+    vbo->reset();
+    vbo->setVertices(QList<GLVertex2D>{at(0, 0), at(1, 1), at(0, 1), at(0, 0), at(1, 0), at(1, 1)});
+    vbo->bindArrays();
+    ShaderBinder binder(shader);
+    QMatrix4x4 matrix = viewport.projectionMatrix();
+    matrix.translate(std::round(w->x() * scale), std::round(w->y() * scale));
+    shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, matrix * data.toMatrix(scale));
+    const float light = data.brightness() * data.opacity();
+    shader->setUniform(GLShader::Vec4Uniform::ModulationConstant, QVector4D(light, light, light, data.opacity()));
+    const bool clip = deviceRegion != Region::infinite();
+    if (clip) {
+        glEnable(GL_SCISSOR_TEST);
+    }
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glActiveTexture(GL_TEXTURE0);
+    texture->bind();
+    vbo->draw(clip ? viewport.transform().map(deviceRegion, renderTarget.transformedSize()) : Region::infinite(), GL_TRIANGLES, 0, 6, clip);
+    texture->unbind();
+    glDisable(GL_BLEND);
+    if (clip) {
+        glDisable(GL_SCISSOR_TEST);
+    }
+    vbo->unbindArrays();
 }
 
 // 다 읽힌 줄로 창의 구획을 정함
@@ -533,62 +649,84 @@ void TouchGlass::collect()
     effects->makeOpenGLContextCurrent();
     bool more = false;
     for (auto &[w, pane] : m_panes) {
-        if (!pane.probe) {
-            continue;
-        }
-        const GLenum state = pane.probe->fence ? glClientWaitSync(pane.probe->fence, GL_SYNC_FLUSH_COMMANDS_BIT, 0) : GL_WAIT_FAILED;
-        if (state == GL_TIMEOUT_EXPIRED) {
+        if (pane.probe && !finish(w, pane, 0)) {
             more = true;
-            continue;
-        }
-        const std::unique_ptr<Probe> probe = std::move(pane.probe);
-        if (state == GL_WAIT_FAILED || w->isDeleted() || !w->window()) {
-            continue;
-        }
-        const size_t rows = size_t(probe->width) * TouchLayout::s_lines, all = rows + size_t(probe->height) * TouchLayout::s_lines;
-        std::vector<TouchLayout::Pixel> pixels(all);
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, probe->buffer);
-        const void *mapped = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, all * 4, GL_MAP_READ_BIT);
-        if (mapped) {
-            memcpy(pixels.data(), mapped, all * 4);
-            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-        }
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-        if (!mapped) {
-            continue;
-        }
-        static const QStringList browsers{QStringLiteral("chrome"), QStringLiteral("chromium"), QStringLiteral("firefox"), QStringLiteral("falkon"), QStringLiteral("brave"), QStringLiteral("vivaldi"), QStringLiteral("opera"), QStringLiteral("microsoft-edge"), QStringLiteral("librewolf"), QStringLiteral("zen")};
-        const QString name = w->window()->resourceClass();
-        const bool browser = std::any_of(browsers.begin(), browsers.end(), [&name](const QString &s) {
-            return name.contains(s, Qt::CaseInsensitive);
-        });
-        TouchLayout::Layout found;
-        const bool sure = TouchLayout::Reader(pixels.data(), pixels.data() + rows, probe->width, probe->height, probe->scale).read(w->decoration() ? w->contentsRect().top() : 0, browser, found);
-        // 영상이나 스크롤 때문에 잠깐 달리 보이는 것은 무시하고, 두 번 이어서 같을 때만 바꿈
-        const bool first = !pane.settled;
-        const bool unchanged = pane.settled && TouchLayout::alike(found, pane.layout);
-        const bool apply = unchanged || first || (sure && TouchLayout::alike(found, pane.guess));
-        if (apply) {
-            pane.layout = found; // 모양이 같아도 색은 바뀌었을 수 있음
-            pane.settled = true;
-            shapeApp(w, pane);
-            w->addRepaintFull();
-        } else if (sure) {
-            pane.dirty = true;
-            w->addRepaintFull();
-        }
-        pane.guess = found;
-        if (qEnvironmentVariableIsSet("TOUCHGLASS_DEBUG")) {
-            QString text;
-            for (const auto &[r, c] : bars(found, w->frameGeometry().size())) {
-                text += QStringLiteral(" [%1,%2 %3x%4 #%5%6%7]").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()).arg(c[0], 2, 16, QLatin1Char('0')).arg(c[1], 2, 16, QLatin1Char('0')).arg(c[2], 2, 16, QLatin1Char('0'));
-            }
-            qWarning().noquote() << "touchglass 구획" << name << w->frameGeometry().size() << (sure ? "본문 확실" : "본문 모름") << (unchanged ? "그대로" : apply ? "바꿈" : "보류") << text;
         }
     }
     if (!more) {
         m_collect.stop();
     }
+}
+
+// wait(나노초)만큼 기다려 봄. 그리는 도중이면 0보다 큼. 아직 읽히지 않았으면 false
+bool TouchGlass::finish(EffectWindow *w, Pane &pane, GLuint64 wait)
+{
+    const GLenum state = pane.probe->fence ? glClientWaitSync(pane.probe->fence, GL_SYNC_FLUSH_COMMANDS_BIT, wait) : GL_WAIT_FAILED;
+    if (state == GL_TIMEOUT_EXPIRED) {
+        return false;
+    }
+    const std::unique_ptr<Probe> probe = std::move(pane.probe);
+    if (state == GL_WAIT_FAILED || w->isDeleted() || !w->window()) {
+        return true;
+    }
+    const size_t rows = size_t(probe->width) * TouchLayout::s_lines, all = rows + size_t(probe->height) * TouchLayout::s_lines;
+    std::vector<TouchLayout::Pixel> pixels(all);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, probe->buffer);
+    const void *mapped = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, all * 4, GL_MAP_READ_BIT);
+    if (mapped) {
+        memcpy(pixels.data(), mapped, all * 4);
+        glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    if (!mapped) {
+        return true;
+    }
+    static const QStringList browsers{QStringLiteral("chrome"), QStringLiteral("chromium"), QStringLiteral("firefox"), QStringLiteral("falkon"), QStringLiteral("brave"), QStringLiteral("vivaldi"), QStringLiteral("opera"), QStringLiteral("microsoft-edge"), QStringLiteral("librewolf"), QStringLiteral("zen")};
+    const QString name = w->window()->resourceClass();
+    const bool browser = std::any_of(browsers.begin(), browsers.end(), [&name](const QString &s) {
+        return name.contains(s, Qt::CaseInsensitive);
+    });
+    TouchLayout::Layout found;
+    TouchLayout::Reader reader(pixels.data(), pixels.data() + rows, probe->width, probe->height, probe->scale);
+    const bool sure = reader.read(w->decoration() ? w->contentsRect().top() : 0, browser, found);
+    const TouchLayout::Layout raw = found;
+    if (pane.settled && !browser && reader.keep(pane.layout, pane.raw, found)) {
+        pane.dirty = true;
+    }
+    // 영상이나 스크롤 때문에 잠깐 달리 보이는 것은 무시하고, 두 번 이어서 같을 때만 바꿈
+    const bool first = !pane.settled;
+    const bool unchanged = pane.settled && TouchLayout::alike(found, pane.layout);
+    // 크기가 막 바뀌었으면 확신하는 대로 바로 바꾸고, 끝내 확신하지 못하면 마지막으로 본 대로 함
+    const bool hurry = pane.hurry();
+    const bool apply = unchanged || first || (sure && (hurry || TouchLayout::alike(found, pane.guess))) || (pane.stale && !hurry);
+    if (apply) {
+        pane.layout = found; // 모양이 같아도 색은 바뀌었을 수 있음
+        pane.settled = true;
+        pane.stale = pane.stale && (probe->width != std::lround(w->width() * probe->scale) || probe->height != std::lround(w->height() * probe->scale));
+        if (wait) {
+            shapeLater(w);
+        } else {
+            shapeApp(w, pane);
+            w->addRepaintFull();
+        }
+    } else if (sure || pane.stale) {
+        pane.dirty = true;
+        if (wait) {
+            shapeLater(w);
+        } else {
+            w->addRepaintFull();
+        }
+    }
+    pane.guess = found;
+    pane.raw = raw;
+    if (qEnvironmentVariableIsSet("TOUCHGLASS_DEBUG")) {
+        QString text;
+        for (const auto &[r, c] : bars(found, w->frameGeometry().size())) {
+            text += QStringLiteral(" [%1,%2 %3x%4 #%5%6%7]").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()).arg(c[0], 2, 16, QLatin1Char('0')).arg(c[1], 2, 16, QLatin1Char('0')).arg(c[2], 2, 16, QLatin1Char('0'));
+        }
+        qWarning().noquote() << "touchglass 구획" << name << w->frameGeometry().size() << (sure ? "본문 확실" : "본문 모름") << (unchanged ? "그대로" : apply ? "바꿈" : "보류") << text;
+    }
+    return true;
 }
 
 bool TouchGlass::Picture::make(GLenum format, const QSize &size, int levels)
@@ -623,6 +761,7 @@ bool TouchGlass::Picture::make(GLenum format, const QSize &size, int levels)
 
 void TouchGlass::prePaintScreen(ScreenPrePaintData &data)
 {
+    m_painting = true;
     m_view = data.view;
     const qint64 passed = m_clock.restart();
     const float step = std::min<qint64>(passed, 40) / 180.0f * std::abs(m_seeFront - m_seeBack);
@@ -650,6 +789,7 @@ void TouchGlass::prePaintScreen(ScreenPrePaintData &data)
 
 void TouchGlass::postPaintScreen()
 {
+    m_painting = false;
     for (auto &[w, pane] : m_panes) {
         if (pane.app && pane.settled && !pane.shape.isEmpty() && !w->isDeleted() && pane.level != (front(w) ? m_seeFront : m_seeBack)) {
             w->addRepaintFull();
@@ -673,42 +813,204 @@ void TouchGlass::prePaintWindow(RenderView *view, EffectWindow *w, WindowPrePain
 
 void TouchGlass::drawWindow(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data)
 {
-    if (const auto it = m_panes.find(w); it != m_panes.end()) {
+    if (!m_painting) { // 최대화 효과 등이 창의 모습을 찍는 중. 뒤에 아무것도 없으므로 유리 없이
+        effects->drawWindow(renderTarget, viewport, w, mask, deviceRegion, data);
+        return;
+    }
+    const auto it = m_panes.find(w);
+    if (it != m_panes.end()) {
         Pane &pane = it->second;
+        // 첫 장면은 진행 정도가 0이어도 이미 크기가 바뀌어 있음
+        if (pane.app && (data.crossFadeProgress() > 0 || (pane.before.picture.texture && (data.xScale() != 1 || data.yScale() != 1)))) {
+            if (!pane.faded.isValid()) {
+                fadeEnd(w);
+            }
+            pane.faded.start();
+        }
         if (pane.app) {
             look(renderTarget, viewport, w, pane, data);
+            if (pane.now && pane.probe) {
+                pane.now = false;
+                if (!pane.shape.isEmpty() && finish(w, pane, 8000000) && !pane.stale) {
+                    pane.shape = appShape(w, pane); // 이번 화면부터 새 구획으로
+                }
+            }
+        }
+        if (pane.app && pane.faded.isValid() && pane.before.picture.texture && !effects->activeFullScreenEffect()) {
+            morph(renderTarget, viewport, w, pane, deviceRegion, data);
+            return;
         }
         const bool plain = effects->activeFullScreenEffect() || (pane.app && pane.level <= 0); // 창 전체 보기 같은 화면에서는 유리를 그리지 않으므로 앱 바탕도 원래대로
         if (!plain && !pane.shape.isEmpty()) {
-            drawGlass(renderTarget, viewport, w, pane, deviceRegion, data);
+            drawGlass(renderTarget, viewport, w, pane, deviceRegion, data, pane.shape, w->frameGeometry().size());
         }
         if (pane.app) {
-            const auto boxes = plain || !pane.settled ? decltype(bars(pane.layout, {})){} : bars(pane.layout, w->frameGeometry().size());
-            const double s = viewport.scale();
-            float box[40], tint[40];
-            int n = 0;
-            for (const auto &[r, color] : boxes) {
-                const float edges[4] = {float(std::round(r.left() * s)), float(std::round(r.top() * s)), float(std::round(r.right() * s)), float(std::round(r.bottom() * s))};
-                std::copy_n(edges, 4, box + n * 4);
-                for (int k = 0; k < 4; ++k) {
-                    tint[n * 4 + k] = color[k] / 255.0f;
-                }
-                ++n;
-            }
-            ShaderBinder binder(m_app.get());
-            // 뒤가 검정일 때와 하양일 때의 차이가 설정한 값이 되게 함 (어두운 유리는 밝은 빛을 눌러서 덜 비침)
-            m_app->setUniform("see", std::min(pane.level / (isLight(pane.layout) ? 0.6f : 0.457f), 0.9f));
-            m_app->setUniform("count", n);
-            if (n) {
-                glUniform4fv(m_app->uniformLocation("box"), n, box);
-                glUniform4fv(m_app->uniformLocation("tint"), n, tint);
-            }
+            setBoxes(m_app.get(), pane, w->frameGeometry().size(), viewport.scale(), plain);
+        }
+        if (pane.app && pane.faded.isValid()) {
+            gather(w, pane.whole, data.crossFadeProgress()); // 0이어도 이전 모습이 이미 치워졌으면 새 모습이 그려짐
+            show(renderTarget, viewport, w, pane, m_app.get(), deviceRegion, data);
+            return;
         }
     }
     OffscreenEffect::drawWindow(renderTarget, viewport, w, mask, deviceRegion, data);
 }
 
-void TouchGlass::drawGlass(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, Pane &pane, const Region &deviceRegion, const WindowPaintData &data)
+// 비치게 할 띠를 셰이더에 넣음
+void TouchGlass::setBoxes(GLShader *shader, const Pane &pane, const QSizeF &size, double scale, bool plain)
+{
+    const auto boxes = plain || !pane.settled ? decltype(bars(pane.layout, {})){} : bars(pane.layout, size);
+    float box[40], tint[40];
+    int n = 0;
+    for (const auto &[r, color] : boxes) {
+        const float edges[4] = {float(std::round(r.left() * scale)), float(std::round(r.top() * scale)), float(std::round(r.right() * scale)), float(std::round(r.bottom() * scale))};
+        std::copy_n(edges, 4, box + n * 4);
+        for (int k = 0; k < 4; ++k) {
+            tint[n * 4 + k] = color[k] / 255.0f;
+        }
+        ++n;
+    }
+    ShaderBinder binder(shader);
+    // 뒤가 검정일 때와 하양일 때의 차이가 설정한 값이 되게 함 (어두운 유리는 밝은 빛을 눌러서 덜 비침)
+    shader->setUniform("see", std::min(pane.level / (isLight(pane.layout) ? 0.6f : 0.457f), 0.9f));
+    shader->setUniform("count", n);
+    if (n) {
+        glUniform4fv(shader->uniformLocation("box"), n, box);
+        glUniform4fv(shader->uniformLocation("tint"), n, tint);
+    }
+}
+
+// 최대화하거나 되돌리기 바로 전 모습을 담아 둠
+void TouchGlass::keepBefore(EffectWindow *w)
+{
+    const auto it = m_panes.find(w);
+    if (it == m_panes.end() || !it->second.app || !it->second.settled || m_painting || w->isDeleted()) {
+        return;
+    }
+    effects->makeOpenGLContextCurrent();
+    gather(w, it->second.before, 1);
+    QTimer::singleShot(800, this, [this, target = QPointer<EffectWindow>(w)]() {
+        if (const auto it = target ? m_panes.find(target) : m_panes.end(); it != m_panes.end() && !it->second.faded.isValid()) {
+            effects->makeOpenGLContextCurrent();
+            it->second.before = {}; // 움직임을 꺼 두었으면 쓰지 않음
+        }
+    });
+}
+
+// 최대화하거나 되돌리는 동안의 창. 테두리만 움직이고 내용은 늘이지 않음
+void TouchGlass::morph(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, Pane &pane, const Region &deviceRegion, const WindowPaintData &data)
+{
+    const double scale = viewport.scale();
+    gather(w, pane.whole, 1);
+    const Shot &now = pane.whole, &old = pane.before;
+    if (!now.picture.texture) {
+        return;
+    }
+    const QSizeF size(std::round(w->width() * data.xScale() * scale), std::round(w->height() * data.yScale() * scale));
+    const QPointF place(std::round((w->x() + data.xTranslation()) * scale), std::round((w->y() + data.yTranslation()) * scale));
+    const double wide = now.frame.width() - old.frame.width(), tall = now.frame.height() - old.frame.height();
+    const double passed = std::max(std::abs(wide), std::abs(tall)) < 2 ? 1 : std::abs(wide) > std::abs(tall) ? (size.width() - old.frame.width()) / wide : (size.height() - old.frame.height()) / tall;
+
+    WindowPaintData moved = data; // 크기는 직접 맞추고 자리만 옮김
+    moved.setXScale(1);
+    moved.setYScale(1);
+    moved.setXTranslation(place.x() / scale - w->x());
+    moved.setYTranslation(place.y() / scale - w->y());
+    const bool plain = pane.level <= 0 || !pane.settled;
+    if (!plain) {
+        Region shape;
+        for (const auto &[r, color] : bars(pane.layout, size / scale)) {
+            shape += r.toAlignedRect();
+        }
+        if (!shape.isEmpty()) {
+            drawGlass(renderTarget, viewport, w, pane, deviceRegion, moved, shape, size / scale);
+        }
+    }
+    setBoxes(m_morph.get(), pane, size / scale, scale, plain);
+
+    const auto about = [](const Shot &shot) {
+        const QMatrix4x4 turn = shot.picture.texture->matrix(NormalizedCoordinates);
+        const double y0 = turn.map(QPointF(0, 0)).y();
+        return QVector4D(shot.picture.texture->width(), shot.picture.texture->height(), y0, turn.map(QPointF(0, 1)).y() - y0);
+    };
+    const auto frame = [](const Shot &shot) {
+        return QVector4D(shot.frame.width(), shot.frame.height(), shot.margin.x(), shot.margin.y());
+    };
+    const double room = 64 * scale; // 그림자까지
+    const auto at = [&](double x, double y) {
+        return GLVertex2D{QVector2D(-room + (size.width() + room * 2) * x, -room + (size.height() + room * 2) * y), QVector2D(x, y)};
+    };
+    GLVertexBuffer *vbo = GLVertexBuffer::streamingBuffer();
+    vbo->reset();
+    vbo->setVertices(QList<GLVertex2D>{at(0, 0), at(1, 1), at(0, 1), at(0, 0), at(1, 0), at(1, 1)});
+    vbo->bindArrays();
+    ShaderBinder binder(m_morph.get());
+    QMatrix4x4 matrix = viewport.projectionMatrix();
+    matrix.translate(place.x(), place.y());
+    m_morph->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, matrix);
+    const float light = data.brightness() * data.opacity(), t = std::clamp(passed / 0.8, 0.0, 1.0);
+    m_morph->setUniform(GLShader::Vec4Uniform::ModulationConstant, QVector4D(light, light, light, data.opacity()));
+    m_morph->setUniform("sampler", 0);
+    m_morph->setUniform("before", 1);
+    m_morph->setUniform("size", QVector2D(size.width(), size.height()));
+    const auto &bands = pane.layout;
+    const auto reach = [scale](const std::vector<TouchLayout::Band> &v) {
+        return v.empty() ? 0.0 : std::round((v.back().start + v.back().size) * scale);
+    };
+    const double title = w->decoration() ? std::round(w->contentsRect().top() * scale) : 0;
+    const double least = std::min({size.width(), now.frame.width(), old.frame.width()});
+    m_morph->setUniform("parts", QVector4D(title, std::max(title, reach(bands.top)), std::round(std::min(150 * scale, least / 3)), std::min(reach(bands.right), std::round(least / 2))));
+    m_morph->setUniform("foot", float(reach(bands.bottom)));
+    m_morph->setUniform("frameNew", frame(now));
+    m_morph->setUniform("frameOld", frame(old));
+    m_morph->setUniform("texNew", about(now));
+    m_morph->setUniform("texOld", about(old));
+    m_morph->setUniform("mixing", t * t * (3 - 2 * t));
+    const bool clip = deviceRegion != Region::infinite();
+    if (clip) {
+        glEnable(GL_SCISSOR_TEST);
+    }
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glActiveTexture(GL_TEXTURE1);
+    old.picture.texture->bind();
+    glActiveTexture(GL_TEXTURE0);
+    now.picture.texture->bind();
+    vbo->draw(clip ? viewport.transform().map(deviceRegion, renderTarget.transformedSize()) : Region::infinite(), GL_TRIANGLES, 0, 6, clip);
+    now.picture.texture->unbind();
+    glDisable(GL_BLEND);
+    if (clip) {
+        glDisable(GL_SCISSOR_TEST);
+    }
+    vbo->unbindArrays();
+}
+
+// 전환이 끝나고 조금 뒤에 평소대로 되돌림
+void TouchGlass::fadeEnd(EffectWindow *w)
+{
+    QTimer::singleShot(400, this, [this, target = QPointer<EffectWindow>(w)]() {
+        const auto it = target ? m_panes.find(target) : m_panes.end();
+        if (it == m_panes.end() || !it->second.faded.isValid()) {
+            return;
+        }
+        if (it->second.faded.elapsed() < 350) {
+            fadeEnd(target);
+            return;
+        }
+        effects->makeOpenGLContextCurrent();
+        it->second.faded.invalidate();
+        it->second.whole = {};
+        it->second.before = {};
+        if (it->second.app && !target->isDeleted()) {
+            unredirect(target);
+            redirect(target);
+            setShader(target, m_app.get());
+        }
+        target->addRepaintFull();
+    });
+}
+
+void TouchGlass::drawGlass(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, Pane &pane, const Region &deviceRegion, const WindowPaintData &data, const Region &shape, const QSizeF &frame)
 {
     const double scale = viewport.scale();
     const double opacity = data.opacity() * w->opacity() * pane.seen;
@@ -719,8 +1021,8 @@ void TouchGlass::drawGlass(const RenderTarget &renderTarget, const RenderViewpor
     const auto place = [&](const RectF &r) {
         return RectF(w->x() + data.xTranslation() + r.x() * data.xScale(), w->y() + data.yTranslation() + r.y() * data.yScale(), r.width() * data.xScale(), r.height() * data.yScale());
     };
-    const RectF part = place(RectF(pane.shape.boundingRect()));
-    const RectF glass = pane.app ? place(RectF(QPointF(0, 0), w->frameGeometry().size())) : part; // 앱 창은 창 전체가 유리 한 장이고 그 일부만 보이는 셈
+    const RectF part = place(RectF(shape.boundingRect()));
+    const RectF glass = pane.app ? place(RectF(QPointF(0, 0), frame)) : part; // 앱 창은 창 전체가 유리 한 장이고 그 일부만 보이는 셈
     const RectF view = viewport.renderRect();
 
     // 읽어 올 범위: 유리와 그 둘레. 칸에 맞춰 넓힌 뒤 화면 안으로 자름
@@ -742,7 +1044,7 @@ void TouchGlass::drawGlass(const RenderTarget &renderTarget, const RenderViewpor
     // 실제로 다시 칠할 조각
     const Rect areaDevice = viewport.mapToDeviceCoordinatesAligned(area);
     QList<RectF> pieces;
-    for (const Rect &r : pane.shape.rects()) {
+    for (const Rect &r : shape.rects()) {
         const RectF piece = viewport.mapToDeviceCoordinates(place(RectF(r))).rounded();
         if (deviceRegion == Region::infinite()) {
             pieces.append(piece);

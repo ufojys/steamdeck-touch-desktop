@@ -17,6 +17,7 @@ gsettings set org.freedesktop.ibus.engine.hangul preedit-mode syllable
 gsettings set org.freedesktop.ibus.engine.hangul use-event-forwarding false      # 켜져 있으면 한국어에서 Shift+Enter의 Shift가 사라짐
 kwriteconfig6 --notify --file kwinrc --group Wayland --key EnablePrimarySelection false      # 왼쪽 패드 누름(가운데 버튼)이 선택한 글을 붙여넣지 않게
 bash $C/keyboard/steamx.sh install
+bash $C/code/motion.sh install      # 제어 센터가 열리고 닫히는 움직임
 sleep 4
 bash $C/code/mode.sh touch
 [ -f $B/desktop.json ] && [ ! -f $B/original/desktop-icons.json ] && python3 -I $C/code/desk.py apply      # 바탕화면 정리 (목록을 만들어 둔 경우, 처음 한 번만. 파일은 그대로, 숨기기만)

@@ -1,0 +1,6 @@
+{
+  "KPackageStructure": "KWin/Effect",
+  "KPlugin": { "Id": "touch-popup-motion", "Name": "제어 센터 움직임", "Description": "작업 표시줄에서 여는 팝업이 누른 쪽에서 커지고 같은 길로 닫힘", "Category": "Appearance", "EnabledByDefault": false, "Version": "1.0", "License": "MIT" },
+  "X-KDE-Ordering": 50,
+  "X-Plasma-API": "javascript"
+}

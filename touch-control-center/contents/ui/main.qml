@@ -167,6 +167,8 @@ PlasmoidItem {
         ColumnLayout {
             id: col
             anchors.centerIn: parent
+            scale: compact.pressed ? 0.93 : 1
+            Behavior on scale { Soft { response: compact.pressed ? 0.15 : 0.32; ratio: compact.pressed ? 1 : 0.7 } }
             spacing: 0
             PC3.Label {
                 Layout.alignment: Qt.AlignHCenter

@@ -106,7 +106,23 @@ public:
             }
             out.top.push_back({0, title / s, common(all).color});
         }
+        if (!browser) {
+            blend(tones, title);
+        }
         walk(tones, title, 124 * s, 24 * s, 64 * s, browser, 64 * s, true, out.top);
+        // 툴바는 창 오른쪽까지 이어짐. 왼쪽에만 있는 것은 사이드바의 선택된 항목 같은 것
+        for (size_t k = title > 0; !browser && k < out.top.size(); ++k) {
+            int all = 0, own = 0;
+            for (int y = out.top[k].start * s; y < int((out.top[k].start + out.top[k].size) * s); ++y) {
+                for (int i = s_lines * 3 / 4; i < s_lines; ++i) {
+                    ++all;
+                    own += same(m_cols[y * s_lines + i], out.top[k].color);
+                }
+            }
+            if (own < all * 0.1f) {
+                out.top.resize(k);
+            }
+        }
         const int top = out.top.empty() ? 0 : int((out.top.back().start + out.top.back().size) * s + 0.5f);
         out.leftTop = top / s;
         if (browser) {
@@ -146,17 +162,23 @@ public:
 
         // 사이드바가 툴바 옆으로 창 맨 위까지 이어지는지
         if (!out.left.empty()) {
+            const Band side = widest(out.left);
             for (auto band = out.top.rbegin(); band != out.top.rend(); ++band) {
-                std::vector<Pixel> v;
-                for (int y = band->start * s + 2; y < (band->start + band->size) * s - 2; y += 2) {
+                // 가운데만 같은 것은 검색 칸 같은 것. 위아래 끝까지 같은 색이어야 이어진 것
+                std::vector<Pixel> v, edge;
+                const int y0 = band->start * s + 2, y1 = (band->start + band->size) * s - 2;
+                for (int y = y0; y < y1; ++y) {
                     for (int i = 0; i < s_lines; ++i) {
-                        if (at(i, m_w) > out.left.back().start * s && at(i, m_w) < extent(out.left) * s) {
+                        if (at(i, m_w) > side.start * s && at(i, m_w) < (side.start + side.size) * s) {
                             v.push_back(m_cols[y * s_lines + i]);
+                            if (y < y0 + 3 || y >= y1 - 3) {
+                                edge.push_back(v.back());
+                            }
                         }
                     }
                 }
-                const Tone t = common(v);
-                if (t.share < 0.4f || !same(t.color, out.left.back().color) || same(t.color, band->color)) {
+                const Tone t = common(v), e = common(edge);
+                if (t.share < 0.4f || e.share < 0.6f || !same(t.color, side.color) || !same(e.color, side.color) || same(t.color, band->color)) {
                     break;
                 }
                 out.leftTop = band->start;
@@ -165,7 +187,103 @@ public:
         return m_known;
     }
 
+    // 쓰던 구획(old)의 띠가 제자리에 그대로 있으면 조금 달리 읽혔어도 그대로 둠. 정말 사라진 띠만 버림.
+    // 위쪽 띠가 늘어난 것은 바로 앞에 읽은 것(before)과 같을 때만 믿음. 한 번 더 봐야 하면 true
+    bool keep(const Layout &old, const Layout &before, Layout &out) const
+    {
+        const bool grown = extent(out.top) > extent(old.top) + 0.5f, once = grown && !alike(out.top, before.top);
+        const float raw = out.leftTop;
+        bool again = false;
+        if ((!grown || once) && !old.top.empty() && holds(old.top, true, false, 0, m_w, 0.15f)) {
+            if (out.leftTop >= extent(out.top) - 0.5f) {
+                out.leftTop = extent(old.top);
+            }
+            out.top = old.top;
+            again = once;
+        }
+        const int top = extent(out.top) * m_scale, bottom = m_h - int(extent(out.bottom) * m_scale);
+        if (extent(out.left) <= extent(old.left) + 0.5f && !old.left.empty() && holds(old.left, false, false, top, bottom, 0.3f)) {
+            if (out.left.empty() && alike(out.top, old.top)) {
+                out.leftTop = old.leftTop;
+            }
+            out.left = old.left;
+        }
+        if (extent(out.right) <= extent(old.right) + 0.5f && !old.right.empty() && holds(old.right, false, true, top, bottom, 0.3f)) {
+            out.right = old.right;
+        }
+        for (const Band &b : out.top) { // 사이드바와 같은 색의 띠 옆에서는 어디서 시작하든 같음
+            if (!out.left.empty() && b.start >= out.leftTop - 0.5f && same(b.color, widest(out.left).color)) {
+                out.leftTop = b.start + b.size;
+            }
+        }
+        if (std::abs(out.leftTop - old.leftTop) >= 0.5f && std::abs(raw - before.leftTop) >= 0.5f && alike(out.top, old.top) && alike(out.left, old.left)) {
+            out.leftTop = old.leftTop;
+            again = true;
+        }
+        return again;
+    }
+
 private:
+    // 띠마다 제 색이 least 넘게 남아 있고, 안쪽 끝이 본문으로 바뀌지 않았는지. flat: 가로 띠, far: 오른쪽에서부터 잰 띠
+    bool holds(const std::vector<Band> &bands, bool flat, bool far, int from, int to, float least) const
+    {
+        const int size = flat ? m_h : m_w;
+        for (const Band &b : bands) {
+            const int start = b.start * m_scale + 0.5f, end = (b.start + b.size) * m_scale + 0.5f;
+            if (end > size || (m_known && same(b.color, m_body))) {
+                return false;
+            }
+            int all = 0, own = 0, edge = 0, body = 0;
+            for (int i = start; i < end; ++i) {
+                const int k = far ? size - 1 - i : i;
+                for (int j = 0; j < s_lines; ++j) {
+                    if (const int o = at(j, flat ? m_w : m_h); o < from || o >= to) {
+                        continue;
+                    }
+                    const Pixel &p = flat ? m_cols[k * s_lines + j] : m_rows[j * m_w + k];
+                    ++all;
+                    own += same(p, b.color);
+                    if (i >= end - 3) {
+                        ++edge;
+                        body += m_known && same(p, m_body);
+                    }
+                }
+            }
+            if (own < all * least || body * 2 > edge) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // 탭 줄처럼 툴바 색과 다른 색이 섞인 줄은 창 폭에 따라 많은 색이 바뀜. 본문 색이 없으면 툴바가 이어지는 것으로 봄
+    void blend(std::vector<Tone> &tones, int from) const
+    {
+        const int end = std::min<int>(m_h, from + 24 * m_scale);
+        const Tone bar = common(std::vector<Pixel>(m_cols + from * s_lines, m_cols + std::max(from, end) * s_lines));
+        if (!m_known || bar.share < 0.4f || same(bar.color, m_body)) {
+            return;
+        }
+        const auto share = [&](int y, const Pixel &color) {
+            return std::count_if(m_cols + y * s_lines, m_cols + (y + 1) * s_lines, [&](const Pixel &p) {
+                return same(p, color);
+            }) / float(s_lines);
+        };
+        const int limit = std::min<int>(m_h, 124 * m_scale);
+        for (int y = from; y < limit;) {
+            int n = y;
+            while (n < m_h && !(tones[n].share >= 0.4f && same(tones[n].color, bar.color)) && share(n, bar.color) >= 0.12f && share(n, m_body) <= 0.1f) {
+                ++n;
+            }
+            if (n - y <= 40 * m_scale) { // 더 길면 본문의 그림
+                for (int k = y; k < n; ++k) {
+                    tones[k] = {bar.color, std::max(tones[k].share, 0.4f)};
+                }
+            }
+            y = std::max(n, y + 1);
+        }
+    }
+
     static int at(int i, int size)
     {
         return int((i + 0.5) * size / s_lines);
@@ -173,6 +291,13 @@ private:
     static float extent(const std::vector<Band> &v)
     {
         return v.empty() ? 0 : v.back().start + v.back().size;
+    }
+
+    static Band widest(const std::vector<Band> &v)
+    {
+        return *std::max_element(v.begin(), v.end(), [](const Band &a, const Band &b) {
+            return a.size < b.size;
+        });
     }
 
     // 가장자리에서 안쪽으로 가며 본문이 시작되기 전까지의 띠를 모음.

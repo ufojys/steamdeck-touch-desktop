@@ -9,6 +9,7 @@ import org.kde.plasma.networkmanagement as NM
 import org.kde.plasma.private.brightnesscontrolplugin as Bright
 import org.kde.plasma.private.volume as PA
 import "../keyboard"
+import "../code/drawer"
 
 Item {
     id: panel
@@ -276,10 +277,12 @@ Item {
         Item {
             id: cal
             Layout.fillWidth: true; Layout.fillHeight: true
-            readonly property date first: new Date(panel.today.getFullYear(), panel.today.getMonth() + panel.monthOffset, 1)
-            readonly property int lead: first.getDay()
-            readonly property int count: new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
-            readonly property int weeks: Math.ceil((lead + count) / 7)
+            // 보고 있는 자리 (0: 이번 달, 1: 다음 달). 옆으로 밀면 손가락을 따라가고, 놓으면 가까운 달로 감
+            SoftValue { id: pos; response: 0.36 }
+            Connections { target: panel; function onMonthOffsetChanged() { pos.to = panel.monthOffset; if (!panel.active) pos.jump(pos.to) }
+                function onActiveChanged() { pos.jump(pos.to) } }      // 열 때는 바로 이번 달
+            readonly property date first: monthAt(Math.round(pos.value))
+            function monthAt(n) { return new Date(panel.today.getFullYear(), panel.today.getMonth() + n, 1) }
             RowLayout {
                 id: calHead
                 width: parent.width; height: 32
@@ -289,29 +292,69 @@ Item {
                 PC3.ToolButton { icon.name: "go-previous"; Layout.preferredWidth: 40; Layout.preferredHeight: 32; onClicked: panel.monthOffset-- }
                 PC3.ToolButton { icon.name: "go-next"; Layout.preferredWidth: 40; Layout.preferredHeight: 32; onClicked: panel.monthOffset++ }
             }
-            Grid {
-                id: grid
-                anchors { top: calHead.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
-                columns: 7
-                readonly property real cw: width / 7
-                readonly property real ch: (height - 18) / cal.weeks
+            Row {
+                id: week
+                anchors { top: calHead.bottom; left: parent.left; right: parent.right }
                 Repeater {
                     model: ["일", "월", "화", "수", "목", "금", "토"]
-                    PC3.Label { required property string modelData; required property int index; width: grid.cw; height: 18; text: modelData; font.pixelSize: 11; opacity: 0.7
+                    PC3.Label { required property string modelData; required property int index; width: week.width / 7; height: 18; text: modelData; font.pixelSize: 11; opacity: 0.7
                                 horizontalAlignment: Text.AlignHCenter; color: index === 0 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor }
                 }
+            }
+            Item {
+                id: days
+                anchors { top: week.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
+                clip: true
                 Repeater {
-                    model: cal.weeks * 7
-                    Item {
-                        required property int index
-                        readonly property int day: index - cal.lead + 1
-                        readonly property bool inMonth: day >= 1 && day <= cal.count
-                        readonly property bool isToday: inMonth && panel.monthOffset === 0 && day === panel.today.getDate()
-                        width: grid.cw; height: grid.ch
-                        Rectangle { visible: parent.isToday; anchors.centerIn: parent; width: height; height: Math.min(26, parent.height); radius: height / 2; color: Kirigami.Theme.highlightColor }
-                        PC3.Label { visible: parent.inMonth; anchors.centerIn: parent; text: parent.day; font.pixelSize: 13; font.bold: parent.isToday
-                                    color: parent.index % 7 === 0 && !parent.isToday ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor }
+                    model: 2
+                    Grid {
+                        id: grid
+                        required property int index          // 짝수 달과 홀수 달을 하나씩 맡아, 넘어가는 동안 둘이 함께 보임
+                        readonly property int offset: { const n = Math.floor(pos.value); return Math.abs(n % 2) === index ? n : n + 1 }
+                        readonly property date first: cal.monthAt(offset)
+                        readonly property int lead: first.getDay()
+                        readonly property int count: new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
+                        readonly property int weeks: Math.ceil((lead + count) / 7)
+                        readonly property real cw: width / 7
+                        readonly property real ch: height / weeks
+                        width: days.width; height: days.height; x: (offset - pos.value) * width; visible: Math.abs(x) < width
+                        columns: 7
+                        Repeater {
+                            model: 42
+                            Item {
+                                required property int index
+                                readonly property int day: index - grid.lead + 1
+                                readonly property bool inMonth: day >= 1 && day <= grid.count
+                                readonly property bool isToday: inMonth && grid.offset === 0 && day === panel.today.getDate()
+                                visible: index < grid.weeks * 7
+                                width: grid.cw; height: grid.ch
+                                Rectangle { visible: parent.isToday; anchors.centerIn: parent; width: height; height: Math.min(26, parent.height); radius: height / 2; color: Kirigami.Theme.highlightColor }
+                                PC3.Label { visible: parent.inMonth; anchors.centerIn: parent; text: parent.day; font.pixelSize: 13; font.bold: parent.isToday
+                                            color: parent.index % 7 === 0 && !parent.isToday ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor }
+                            }
+                        }
                     }
+                }
+                MouseArea {
+                    objectName: "calendarSwipe"
+                    property real last: 0
+                    property real stamp: 0
+                    property real rate: 0            // 달/초
+                    property int from: 0
+                    anchors.fill: parent; preventStealing: true
+                    onPressed: m => { from = Math.round(pos.value); last = m.x; stamp = Date.now(); rate = 0; pos.to = pos.value; pos.speed = 0 }      // 넘어가던 중이면 그 자리에서 잡음
+                    onPositionChanged: m => {
+                        const now = Date.now(), d = (last - m.x) / width, dt = Math.max(1, now - stamp) / 1000
+                        rate = rate * 0.4 + d / dt * 0.6; last = m.x; stamp = now
+                        const v = Math.max(from - 1, Math.min(from + 1, pos.value + d)); pos.to = v; pos.jump(v)
+                    }
+                    function settle() {
+                        if (Date.now() - stamp > 90) rate = 0
+                        const n = Math.max(from - 1, Math.min(from + 1, Math.abs(rate) > 0.8 ? (rate > 0 ? Math.floor(pos.value) + 1 : Math.ceil(pos.value) - 1) : Math.round(pos.value)))
+                        pos.speed = Math.max(-6, Math.min(6, rate)); panel.monthOffset = n; pos.to = n
+                    }
+                    onReleased: settle()
+                    onCanceled: settle()
                 }
             }
         }

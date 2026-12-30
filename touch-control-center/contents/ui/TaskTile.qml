@@ -14,6 +14,28 @@ Item {
     onEdgeChanged: plate.requestPaint()
     property rect box: Qt.rect(0, 0, 1, 1)          // 그림이 실제로 차지하는 부분 (0..1)
     readonly property real corner: width * 0.23
+    // 닿는 순간 작아지고, 앱이 뜨는 동안에는 숨쉬듯 움직임
+    readonly property Item task: parent ? parent.parent : null
+    readonly property bool starting: !!task && !!task.model && task.model.IsStartup === true
+    readonly property bool down: touch.active && Math.abs(touch.point.position.x - touch.point.pressPosition.x) + Math.abs(touch.point.position.y - touch.point.pressPosition.y) < 24
+    property real press: down ? 0.86 : 1
+    Behavior on press { Soft { response: tile.down ? 0.14 : 0.34; ratio: tile.down ? 1 : 0.62 } }
+    property real breath: 1
+    scale: press * breath
+    PointHandler { id: touch; parent: tile.task; acceptedButtons: Qt.LeftButton }
+    SequentialAnimation {
+        running: tile.starting && Kirigami.Units.longDuration > 1; loops: Animation.Infinite
+        NumberAnimation { target: tile; property: "breath"; to: 0.84; duration: 420; easing.type: Easing.InOutSine }
+        NumberAnimation { target: tile; property: "breath"; to: 1; duration: 420; easing.type: Easing.InOutSine }
+        onRunningChanged: if (!running) rest.restart()
+    }
+    // KDE의 동그란 기다림 표시는 네모 아이콘과 겹치므로 숨김 (애니메이션을 꺼 둔 경우에는 그대로 둠)
+    Timer {
+        interval: 50; repeat: true; triggeredOnStart: true; running: tile.starting && Kirigami.Units.longDuration > 1
+        onTriggered: tile.hideRing()
+    }
+    function hideRing() { for (const c of Array.from(parent.children)) if (c !== tile && c.item && c.item.running !== undefined) c.item.opacity = 0 }
+    NumberAnimation { id: rest; target: tile; property: "breath"; to: 1; duration: 180; easing.type: Easing.OutCubic }
     anchors.centerIn: parent
     width: Math.round(Math.min(parent.width, parent.height) * ratio); height: width; z: -1
 
