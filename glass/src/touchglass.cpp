@@ -245,6 +245,16 @@ void TouchGlass::watch(EffectWindow *w)
             }
         });
     }
+    if (layerScope(w) == QLatin1String("touch-start-menu")) {
+        // 메뉴는 닫히기 시작할 때 글자 입력을 내려놓으므로 그것으로 알 수 있음
+        LayerSurfaceV1Interface *const layer = static_cast<LayerShellV1Window *>(w->window())->*layerSurface(LayerSurfaceTag());
+        connect(layer, &LayerSurfaceV1Interface::acceptsFocusChanged, w, [this, w, layer]() {
+            if (const auto it = m_panes.find(w); it != m_panes.end()) {
+                it->second.goal = layer->acceptsFocus() ? 1 : 0;
+                w->addRepaintFull();
+            }
+        });
+    }
     connect(w, &EffectWindow::windowDamaged, this, [this](EffectWindow *w) {
         if (const auto it = m_panes.find(w); it != m_panes.end()) {
             it->second.dirty = true;
@@ -355,6 +365,7 @@ void TouchGlass::update(EffectWindow *w)
     }
     const Region shape = glassShape(w);
     const auto it = m_panes.find(w);
+    const bool fresh = it == m_panes.end();
     if (shape.isEmpty()) {
         if (it != m_panes.end()) {
             drop(w);
@@ -363,6 +374,11 @@ void TouchGlass::update(EffectWindow *w)
     }
     Pane &pane = m_panes[w];
     pane.shape = shape;
+    if (fresh && layerScope(w) == QLatin1String("touch-start-menu")) {
+        pane.menu = true;
+        pane.seen = 0;
+        w->addRepaintFull();
+    }
     if (!pane.item) {
         pane.item = std::make_unique<BackgroundEffectItem>(w->windowItem());
         pane.item->setPixelsToExpandRepaintsBelowOpaqueRegions(s_margin);
@@ -608,11 +624,25 @@ bool TouchGlass::Picture::make(GLenum format, const QSize &size, int levels)
 void TouchGlass::prePaintScreen(ScreenPrePaintData &data)
 {
     m_view = data.view;
-    const float step = std::min<qint64>(m_clock.restart(), 40) / 180.0f * std::abs(m_seeFront - m_seeBack);
+    const qint64 passed = m_clock.restart();
+    const float step = std::min<qint64>(passed, 40) / 180.0f * std::abs(m_seeFront - m_seeBack);
     for (auto &[w, pane] : m_panes) {
         if (pane.app) {
             const float goal = !pane.settled ? 0 : front(w) ? m_seeFront : m_seeBack;
             pane.level = pane.level < goal ? std::min(pane.level + std::max(step, 0.002f), goal) : std::max(pane.level - std::max(step, 0.002f), goal);
+        }
+    }
+    for (auto &[w, pane] : m_panes) {
+        if (pane.menu && pane.seen != pane.goal) {
+            // 메뉴 화면의 SoftValue.qml과 같은 스프링
+            const float rate = 2 * M_PI / (pane.goal > 0 ? 0.34 : 0.24), dt = std::min<qint64>(passed, 34) / 1000.0f;
+            const float x = pane.seen - pane.goal, c = pane.speed + rate * x, e = std::exp(-rate * dt);
+            pane.seen = pane.goal + (x + c * dt) * e;
+            pane.speed = (pane.speed - rate * c * dt) * e;
+            if (effects->animationTimeFactor() <= 0 || (std::abs(pane.seen - pane.goal) < 0.004f && std::abs(pane.speed) < 0.1f)) {
+                pane.seen = pane.goal;
+                pane.speed = 0;
+            }
         }
     }
     effects->prePaintScreen(data);
@@ -622,6 +652,11 @@ void TouchGlass::postPaintScreen()
 {
     for (auto &[w, pane] : m_panes) {
         if (pane.app && pane.settled && !pane.shape.isEmpty() && !w->isDeleted() && pane.level != (front(w) ? m_seeFront : m_seeBack)) {
+            w->addRepaintFull();
+        }
+    }
+    for (auto &[w, pane] : m_panes) {
+        if (pane.menu && !w->isDeleted() && pane.seen != pane.goal) {
             w->addRepaintFull();
         }
     }
@@ -676,7 +711,7 @@ void TouchGlass::drawWindow(const RenderTarget &renderTarget, const RenderViewpo
 void TouchGlass::drawGlass(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, Pane &pane, const Region &deviceRegion, const WindowPaintData &data)
 {
     const double scale = viewport.scale();
-    const double opacity = data.opacity() * w->opacity();
+    const double opacity = data.opacity() * w->opacity() * pane.seen;
     if (opacity <= 0) {
         return;
     }

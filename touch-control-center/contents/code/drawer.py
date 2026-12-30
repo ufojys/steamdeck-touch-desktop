@@ -8,7 +8,7 @@ EDITS = {
         ("            actionMenu.actionList = actionList;\n            actionMenu.targetIndex = currentIndex;\n            actionMenu.open(x, y);\n", """            const at = gridView.contentItem.mapToItem(root.mainItem, x, y), index = currentIndex, from = model;
             root.holdMenu.show(actionList, at.x, at.y, (id, arg) => { if (Tools.triggerAction(plasmoid, from, index, id, arg)) root.toggle(); }, () => { currentIndex = -1; });
 """),
-        ("if (!actionMenu.opened) {", "if (!root.holdMenu.visible) {"),
+        ("if (!actionMenu.opened) {", "if (!root.holdMenu.open) {"),
         ("boundsBehavior: Flickable.StopAtBounds", "boundsBehavior: height > cellHeight * 1.5 ? Flickable.DragAndOvershootBounds : Flickable.StopAtBounds"),
         ("snapMode: GridView.SnapToRow", "snapMode: GridView.NoSnap"),
         ("flickDeceleration: 4000", "flickDeceleration: 2000\n                onContentYChanged: if (moving) currentIndex = -1"),
@@ -62,16 +62,17 @@ EDITS = {
     "CompactRepresentation.qml": [
         ("hoverEnabled: !root.dashWindow || !root.dashWindow.visible", "hoverEnabled: true"),      # 메뉴가 열린 채로도 단추가 보이므로 첫 누름부터 받음
         ("readonly property Kicker.DashboardWindow dashWindow", "readonly property var dashWindow"),
-        ("    Kirigami.Icon {\n        id: buttonIcon\n\n        anchors.fill: parent\n", "    StartIcon { anchors.fill: parent; visible: !buttonIcon.visible; open: !!root.dashWindow && root.dashWindow.visible; hover: mouseArea.containsMouse; down: mouseArea.pressed }\n\n    Kirigami.Icon {\n        id: buttonIcon\n        visible: root.useCustomButtonImage || plasmoid.configuration.icon !== \"start-here-kde\"        // 설정에서 다른 아이콘을 고르면 그것을 씀\n\n        anchors.fill: parent\n"),
+        ("    Kirigami.Icon {\n        id: buttonIcon\n\n        anchors.fill: parent\n", "    StartIcon { anchors.fill: parent; visible: !buttonIcon.visible; open: !!root.dashWindow && root.dashWindow.open; hover: mouseArea.containsMouse; down: mouseArea.pressed }\n\n    Kirigami.Icon {\n        id: buttonIcon\n        visible: root.useCustomButtonImage || plasmoid.configuration.icon !== \"start-here-kde\"        // 설정에서 다른 아이콘을 고르면 그것을 씀\n\n        anchors.fill: parent\n"),
     ],
     "MenuRepresentation.qml": [
         ("Kicker.DashboardWindow {\n", "MenuWindow {\n"),
         ("colorWithAlpha(drawerTheme.backgroundColor, plasmoid.configuration.backgroundOpacity / 100)", "colorWithAlpha(drawerTheme.backgroundColor, root.glass ? 0.1 : Math.max(0.97, plasmoid.configuration.backgroundOpacity / 100))"),      # 유리 효과가 없으면 비치지 않게
+        ("            id: backgroundLoader\n", "            id: backgroundLoader\n            parent: root.contentItem; z: -1; opacity: root.shown\n"),
         ("width: Math.min(Kirigami.Units.gridUnit * 32, root.width * 0.33)", "width: Math.min(Kirigami.Units.gridUnit * 44, root.width - side.width - 90)"),
         ("(root.width * 0.25) + (leftInset * 2)", "(root.width * 0.4) + (leftInset * 2)"),
         ("    readonly property bool searching: searchField.text != \"\"\n", "    readonly property bool searching: searchField.text != \"\"\n    property alias holdMenu: holdMenuItem\n"),
         ("        } else {\n            reset();\n", "        } else {\n            holdMenuItem.close();\n            reset();\n"),
-        ("    onKeyEscapePressed: {\n        if (searching) {", "    onKeyEscapePressed: {\n        if (holdMenuItem.visible) {\n            holdMenuItem.close();\n        } else if (searching) {"),
+        ("    onKeyEscapePressed: {\n        if (searching) {", "    onKeyEscapePressed: {\n        if (holdMenuItem.open) {\n            holdMenuItem.close();\n        } else if (searching) {"),
         ("            anchors.topMargin: (contentMargin / 2) - (height / 2)\n            anchors.horizontalCenter: parent.horizontalCenter\n", "            anchors.topMargin: (contentMargin / 2) - (height / 2)\n            anchors.horizontalCenter: parent.horizontalCenter; anchors.horizontalCenterOffset: side.width / 2\n"),
         ("                horizontalCenter: parent.horizontalCenter\n                bottom: parent.bottom\n                margins: Kirigami.Units.largeSpacing\n", "                horizontalCenter: parent.horizontalCenter\n                horizontalCenterOffset: side.width / 2\n                bottom: parent.bottom\n                margins: Kirigami.Units.largeSpacing\n"),
         ("                horizontalCenter: parent.horizontalCenter\n                top: parent.top\n                bottom: parent.bottom\n", "                horizontalCenter: parent.horizontalCenter\n                horizontalCenterOffset: side.width / 2\n                top: parent.top\n                bottom: parent.bottom\n"),
@@ -84,7 +85,7 @@ try:      # 즐겨찾기를 함께 쓸 시작 메뉴 위젯의 번호
     rc = open(os.path.expanduser("~/.config/plasma-org.kde.plasma.desktop-appletsrc")).read()
     kick = (re.findall(r"\[Applets\]\[(\d+)\]\n(?:[^\[\n]*\n)*?plugin=org\.kde\.plasma\.kickoff\n", rc) or ["0"])[0]
 except OSError: kick = "0"
-for q in ("CategoryList.qml", "HoldMenu.qml", "MenuWindow.qml", "StartIcon.qml"):
+for q in ("CategoryList.qml", "HoldMenu.qml", "MenuWindow.qml", "SoftValue.qml", "StartIcon.qml"):
     if os.path.isdir(U): shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "drawer", q), U)
 for name, edits in EDITS.items():
     try: s = open(U + name).read()

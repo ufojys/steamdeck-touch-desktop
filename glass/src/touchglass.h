@@ -70,6 +70,8 @@ private:
         bool dirty = true, waiting = false; // 창이 바뀌어 다시 봐야 함, 다시 볼 때를 기다리는 중
         QElapsedTimer looked;
         std::unique_ptr<Probe> probe;
+        bool menu = false; // 시작 메뉴: 열리고 닫힐 때 메뉴와 함께 부드럽게 나타나고 사라짐
+        float seen = 1, speed = 0, goal = 1;
         float level = 0; // 지금 비치는 정도 (앞에 있는 창과 뒤로 간 창 사이를 부드럽게 오감)
         std::unique_ptr<BackgroundEffectItem> item; // 뒤가 바뀌면 다시 그리게 함
         std::unordered_map<RenderView *, Backdrop> backdrops;

@@ -9,7 +9,9 @@ Item {
     property var after: null
     property real px: 0
     property real py: 0
-    anchors.fill: parent; z: 1000; visible: false
+    property bool open: false
+    anchors.fill: parent; z: 1000; visible: open || grow.value > 0.01
+    SoftValue { id: grow; to: menu.open ? 1 : 0; response: menu.open ? 0.28 : 0.2 }
 
     function show(list, x, y, chosen, closed) {
         const out = []
@@ -17,22 +19,23 @@ Item {
             if (!a) continue
             if (a.subActions) { for (const s of Array.from(a.subActions)) out.push(s) } else out.push(a)
         }
+        if (grow.value < 0.3 || Math.abs(x - px) + Math.abs(y - py) > 30) grow.jump(0)      // 닫히던 중에 같은 곳을 다시 누르면 이어서 열림
         items = out.filter((a, i) => a.type !== "separator" || (i > 0 && i < out.length - 1 && out[i - 1].type !== "separator"))
         done = chosen; after = closed; px = x; py = y; view.contentY = 0
-        visible = items.length > 0; pop.restart()
+        open = items.length > 0
     }
-    function close() { if (!visible) return; visible = false; const f = after; done = after = null; if (f) f() }
+    function close() { if (!open) return; open = false; const f = after; done = after = null; if (f) f() }
 
-    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; hoverEnabled: true; onClicked: menu.close(); onWheel: {} }
+    MouseArea { anchors.fill: parent; enabled: menu.open; acceptedButtons: Qt.AllButtons; hoverEnabled: true; onClicked: menu.close(); onWheel: {} }
     Rectangle {
         id: card
         width: 260; height: Math.min(menu.height - 24, view.contentHeight + 12); radius: 14
         x: Math.max(12, Math.min(menu.width - width - 12, menu.px + 10)); y: Math.max(12, Math.min(menu.height - height - 12, menu.py + 10))
         color: "#f22c2f35"; border { color: "#30ffffff"; width: 1 }
-        transformOrigin: Item.TopLeft
-        ParallelAnimation { id: pop
-            NumberAnimation { target: card; property: "scale"; from: 0.85; to: 1; duration: 140; easing.type: Easing.OutCubic }
-            NumberAnimation { target: card; property: "opacity"; from: 0; to: 1; duration: 110 } }
+        // 누른 곳에서 커지고, 닫힐 때는 같은 길로 돌아감
+        opacity: Math.min(1, grow.value * 1.5)
+        transform: Scale { origin.x: Math.max(0, Math.min(card.width, menu.px - card.x)); origin.y: Math.max(0, Math.min(card.height, menu.py - card.y)); xScale: 0.6 + 0.4 * grow.value; yScale: xScale }
+        layer.enabled: grow.moving; layer.smooth: true
         MouseArea { anchors.fill: parent }
         ListView {
             id: view
@@ -49,7 +52,7 @@ Item {
                 Kirigami.Icon { id: pic; visible: !row.line; source: row.modelData.icon || ""; width: 22; height: 22; x: 10; anchors.verticalCenter: parent.verticalCenter }
                 Text { visible: !row.line; anchors { left: pic.right; leftMargin: 10; right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
                        text: row.modelData.text || ""; textFormat: Text.PlainText; elide: Text.ElideRight; color: "white"; opacity: row.usable ? 1 : 0.5; font.pixelSize: 15 }
-                MouseArea { id: area; anchors.fill: parent; enabled: row.usable; hoverEnabled: true
+                MouseArea { id: area; anchors.fill: parent; enabled: row.usable && menu.open; hoverEnabled: true
                             onClicked: { const f = menu.done, a = row.modelData; menu.close(); if (f) f(a.actionId, a.actionArgument) } }
             }
         }

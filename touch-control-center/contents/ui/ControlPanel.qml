@@ -17,6 +17,7 @@ Item {
     property bool charging: false
     signal closeRequested()
     signal trayToggled()
+    signal refreshed()
 
     implicitWidth: 400
     implicitHeight: 540
@@ -27,6 +28,7 @@ Item {
     property bool touchMode: true
     property bool kbOpen: false
     property int volume: 0
+    property bool volumeKnown: false
     property bool muted: false
     property var apps: []
     property var menuStack: []      // [{title, svc, path, items}]
@@ -52,13 +54,14 @@ Item {
         sh.run(kbScript + "status", o => kbOpen = o === "active")
         sh.run(modeScript + "status", o => touchMode = o === "touch")
         sh.run("ibus engine", o => { hangul = o === "hangul"; japanese = o === "touch-ja" })
-        if (!volSlider.pressed) sh.run("wpctl get-volume @DEFAULT_AUDIO_SINK@", o => {
-            const m = o.match(/([\d.]+)/); if (m && !volSlider.pressed) volume = Math.round(parseFloat(m[1]) * 100)
+        if (!volSlider.busy) sh.run("wpctl get-volume @DEFAULT_AUDIO_SINK@", o => {
+            const m = o.match(/([\d.]+)/); if (m && !volSlider.busy) { volume = Math.round(parseFloat(m[1]) * 100); Qt.callLater(() => volumeKnown = true) }
             muted = o.indexOf("MUTED") >= 0
         })
         call(DBus.SystemBus, "org.bluez", "/org/bluez/hci0", "org.freedesktop.DBus.Properties", "Get",
              [new DBus.string("org.bluez.Adapter1"), new DBus.string("Powered")], "(ss)", r => btOn = !r.isError && plain(r.value) === true)
         refreshApps()
+        refreshed()
     }
     NM.EnabledConnections { id: net }
     NM.Handler { id: netHandler }
@@ -155,10 +158,10 @@ Item {
         GridLayout {
             Layout.fillWidth: true
             columns: 4; columnSpacing: 2; rowSpacing: 4
-            Tile { Layout.fillWidth: true; label: "Wi-Fi"; icon: net.wirelessEnabled ? "network-wireless" : "network-wireless-off"; on: net.wirelessEnabled
-                   onTapped: netHandler.enableWireless(!net.wirelessEnabled); onHeld: panel.launch("systemsettings kcm_networkmanagement") }
-            Tile { Layout.fillWidth: true; label: "블루투스"; icon: panel.btOn ? "network-bluetooth" : "network-bluetooth-inactive"; on: panel.btOn
-                   onTapped: sh.run("bluetoothctl power " + (panel.btOn ? "off" : "on"), () => panel.refresh()); onHeld: panel.launch("systemsettings kcm_bluetooth") }
+            Tile { Layout.fillWidth: true; label: "Wi-Fi"; icon: net.wirelessEnabled ? "network-wireless" : "network-wireless-off"; on: net.wirelessEnabled; toggles: true
+                   onSwitched: to => netHandler.enableWireless(to); onHeld: panel.launch("systemsettings kcm_networkmanagement") }
+            Tile { Layout.fillWidth: true; label: "블루투스"; icon: panel.btOn ? "network-bluetooth" : "network-bluetooth-inactive"; on: panel.btOn; toggles: true
+                   onSwitched: to => sh.run("bluetoothctl power " + (to ? "on" : "off"), () => panel.refresh()); onHeld: panel.launch("systemsettings kcm_bluetooth") }
             Tile { Layout.fillWidth: true; label: panel.hangul ? "한국어" : panel.japanese ? "일본어" : "영어"; glyph: panel.hangul ? "한" : panel.japanese ? "あ" : "A"; on: panel.hangul || panel.japanese
                    onTapped: sh.run("ibus engine " + (panel.hangul ? "xkb:us::eng" : "hangul"), () => panel.refresh()); onHeld: panel.launch("ibus-setup") }
             Tile { Layout.fillWidth: true; label: panel.touchMode ? "터치 모드" : "마우스 모드"; icon: panel.touchMode ? "input-touchscreen-symbolic" : "input-mouse"; on: panel.touchMode
@@ -171,40 +174,50 @@ Item {
                    onTapped: { panel.closeRequested(); sh.run("qdbus6 org.kde.LogoutPrompt /LogoutPrompt promptAll") } }
         }
 
-        RowLayout {
-            Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; spacing: 10
-            Repeater {
-                model: bright.displays
-                RowLayout {
-                    id: br
-                    required property string displayName
-                    required property int brightness
-                    required property int maxBrightness
-                    visible: maxBrightness > 0; spacing: 10; Layout.fillWidth: true
-                    Kirigami.Icon { source: "brightness-high"; Layout.preferredWidth: 22; Layout.preferredHeight: 22 }
-                    PC3.Slider {
-                        Layout.fillWidth: true; Layout.preferredHeight: 34
-                        from: 1; to: 100; stepSize: 1
-                        value: br.brightness * 100 / br.maxBrightness
-                        onMoved: bright.setBrightness(br.displayName, Math.max(1, Math.round(value * br.maxBrightness / 100)))
-                    }
+        Repeater {
+            model: bright.displays
+            ThickSlider {
+                id: brSlider
+                required property string displayName
+                required property int brightness
+                required property int maxBrightness
+                required property bool isInternal
+                // KDE의 밝기 기능은 한 번 바꿀 때마다 화면이 한두 장씩 늦게 그려져 막대가 끊김.
+                // 그래서 미는 동안에는 화면 밝기 장치에 바로 넣고(끊기지 않음), 막대가 멈춘 뒤 KDE에 마지막 값만 알림
+                property var device: null       // [이름, 최대값]. 장치의 값이 KDE의 밝기와 같은 비율일 때만 씀 (HDR 등에서는 다름)
+                property int wanted: 0
+                function lookUp() {
+                    if (!isInternal) { device = null; return }
+                    sh.run("cd /sys/class/backlight && for d in *; do echo $d $(cat $d/brightness $d/max_brightness); done", o => {
+                        if (busy || commit.running) return
+                        const l = o.split("\n").map(x => x.split(" ")).filter(x => x.length === 3 && x[2] > 0)
+                        device = l.length === 1 && Math.abs(l[0][1] / l[0][2] - brightness / maxBrightness) < 0.02 ? [l[0][0], Number(l[0][2])] : null
+                    })
+                }
+                Component.onCompleted: lookUp()
+                Connections { target: panel; function onRefreshed() { if (!brSlider.busy && !commit.running) brSlider.lookUp() } }
+                Timer { id: commit; interval: brSlider.device ? 450 : 120
+                        onTriggered: if (brSlider.device && brSlider.hold) restart(); else bright.setBrightness(brSlider.displayName, brSlider.wanted) }
+                Layout.fillWidth: true; Layout.leftMargin: 4; Layout.rightMargin: 4
+                visible: maxBrightness > 0
+                icon: "brightness-high-symbolic"; label: "밝기"; least: 0.01
+                value: maxBrightness > 0 ? brightness / maxBrightness : 0
+                onMoved: to => {
+                    wanted = Math.max(1, Math.round(to * maxBrightness)); commit.restart()
+                    if (device) call(DBus.SystemBus, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness",
+                                     [new DBus.string("backlight"), new DBus.string(device[0]), new DBus.uint32(Math.round(wanted / maxBrightness * device[1]))], "(ssu)", r => { if (r.isError) device = null })
                 }
             }
         }
-        RowLayout {
-            Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; spacing: 10
-            Kirigami.Icon {
-                source: panel.muted ? "audio-volume-muted" : "audio-volume-high"; Layout.preferredWidth: 22; Layout.preferredHeight: 22
-                MouseArea { anchors.fill: parent; anchors.margins: -8; onClicked: sh.run("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle", () => panel.refresh()) }
-            }
-            PC3.Slider {
-                id: volSlider
-                Layout.fillWidth: true; Layout.preferredHeight: 34
-                from: 0; to: 100; stepSize: 1
-                value: panel.volume
-                onMoved: { panel.volume = value; volThrottle.start() }
-                Timer { id: volThrottle; interval: 60; onTriggered: sh.run("wpctl set-volume @DEFAULT_AUDIO_SINK@ " + Math.round(panel.volume) + "%") }
-            }
+        ThickSlider {
+            id: volSlider
+            Layout.fillWidth: true; Layout.leftMargin: 4; Layout.rightMargin: 4
+            icon: panel.muted ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic"; label: "음량"
+            value: panel.volume / 100; known: panel.volumeKnown; dim: panel.muted
+            iconButton: true
+            onIconTapped: { panel.muted = !panel.muted; sh.run("wpctl set-mute @DEFAULT_AUDIO_SINK@ " + (panel.muted ? 1 : 0), () => panel.refresh()) }
+            onMoved: to => { panel.volume = Math.round(to * 100); volThrottle.start() }
+            Timer { id: volThrottle; interval: 60; onTriggered: sh.run("wpctl set-volume @DEFAULT_AUDIO_SINK@ " + panel.volume + "%") }
         }
 
         // 백그라운드 앱
@@ -217,7 +230,8 @@ Item {
                 model: panel.apps
                 delegate: Item {
                     required property var modelData
-                    width: 66; height: 54; opacity: ama.pressed ? 0.6 : 1
+                    width: 66; height: 54; scale: ama.pressed ? 0.9 : 1
+                    Behavior on scale { Soft { response: ama.pressed ? 0.16 : 0.32; ratio: ama.pressed ? 1 : 0.7 } }
                     TrayIcon { entry: parent.modelData; width: 28; height: 28; anchors.horizontalCenter: parent.horizontalCenter; y: 3 }
                     PC3.Label { text: parent.modelData.title; textFormat: Text.PlainText; font.pixelSize: 11; width: parent.width; elide: Text.ElideRight
                                 horizontalAlignment: Text.AlignHCenter; anchors.bottom: parent.bottom }
@@ -229,9 +243,11 @@ Item {
             Item {
                 id: trayBtn
                 width: 66; height: 54; anchors { right: parent.right; verticalCenter: parent.verticalCenter; margins: 4 }
+                scale: tma.pressed ? 0.9 : 1
+                Behavior on scale { Soft { response: tma.pressed ? 0.16 : 0.32; ratio: tma.pressed ? 1 : 0.7 } }
                 Kirigami.Icon { source: panel.trayShown ? "view-hidden" : "view-more-horizontal-symbolic"; width: 24; height: 24; anchors.horizontalCenter: parent.horizontalCenter; y: 5 }
                 PC3.Label { text: panel.trayShown ? "숨기기" : "더 보기"; font.pixelSize: 11; anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter } }
-                MouseArea { anchors.fill: parent; onClicked: { panel.trayToggled(); panel.closeRequested() } }
+                MouseArea { id: tma; anchors.fill: parent; onClicked: { panel.trayToggled(); panel.closeRequested() } }
             }
         }
 
