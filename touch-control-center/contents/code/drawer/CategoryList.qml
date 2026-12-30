@@ -9,7 +9,8 @@ Rectangle {
     property int revision: 0                // 목록이 새로 만들어지면 모델을 다시 가져오게 함
     readonly property var chosen: { revision; return source && current >= 0 && current < source.count ? (current === 0 ? source.favoritesModel : source.modelForRow(current)) : null }
     signal picked()
-    radius: 16; color: Qt.rgba(1, 1, 1, 0.06)
+    property color ink: "white"             // 글자색. 밝은 테마에서는 어둡게
+    radius: 16; color: Qt.alpha(ink, 0.06)
 
     function start() { if (current < 0 && source && source.count > 0) current = Math.min(1, source.count - 1) }     // 처음에는 "모든 앱"
     Connections { target: side.source; function onCountChanged() { side.start() } function onRefreshed() { side.revision++; side.start() } }
@@ -26,10 +27,10 @@ Rectangle {
             required property var model
             readonly property bool line: model.isSeparator === true
             width: list.width; height: line ? 9 : 39
-            Rectangle { visible: row.line; anchors.centerIn: parent; width: parent.width - 20; height: 1; color: "white"; opacity: 0.15 }
+            Rectangle { visible: row.line; anchors.centerIn: parent; width: parent.width - 20; height: 1; color: side.ink; opacity: 0.15 }
             Rectangle {
                 anchors.fill: parent; radius: 11; visible: !row.line
-                color: row.index === side.current ? Kirigami.Theme.highlightColor : "white"
+                color: row.index === side.current ? Kirigami.Theme.highlightColor : side.ink
                 opacity: row.index === side.current ? 0.75 : area.pressed ? 0.14 : area.containsMouse ? 0.06 : 0
                 Behavior on opacity { NumberAnimation { duration: 120 } }
             }
@@ -37,7 +38,7 @@ Rectangle {
             Text {
                 visible: !row.line
                 anchors { left: pic.right; leftMargin: 10; right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                text: row.model.display ?? ""; textFormat: Text.PlainText; elide: Text.ElideRight; color: "white"; font.pixelSize: 15
+                text: row.model.display ?? ""; textFormat: Text.PlainText; elide: Text.ElideRight; color: row.index === side.current ? "white" : side.ink; font.pixelSize: 15
             }
             MouseArea { id: area; anchors.fill: parent; enabled: !row.line; hoverEnabled: true; onClicked: { side.current = row.index; side.picked() } }
         }

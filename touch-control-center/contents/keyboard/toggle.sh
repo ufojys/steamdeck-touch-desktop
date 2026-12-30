@@ -9,6 +9,7 @@ fi
 # 한글을 글자 단위로 조합하게 유지. none이면 입력 칸이 바뀐 뒤 첫 글자가 ㅇㅏㄴ처럼 풀어져 들어갑니다 (물리 키보드도 해당).
 fix_hangul() { S=org.freedesktop.ibus.engine.hangul; [ "$(gsettings get $S preedit-mode)" = "'none'" ] && gsettings set $S preedit-mode syllable; }
 if [ "$1" = fix-hangul ]; then fix_hangul; exit 0; fi
+if [ "$1" = login ]; then fix_hangul; bash "$(dirname "$(realpath "$0")")/../code/osd.sh" free; exit 0; fi      # 제어 센터가 열린 채 꺼져서 음량 표시가 꺼져 있으면 되돌림
 if [ "$1" = status ]; then systemctl --user is-active $U; exit; fi
 # X 버튼: 한 번 눌러도 스팀이 두 번 보낼 때가 있어, 방금 열거나 닫았으면 무시
 if [ "$1" = steam ]; then

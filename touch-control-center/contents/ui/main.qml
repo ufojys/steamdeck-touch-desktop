@@ -42,9 +42,10 @@ PlasmoidItem {
     P5Support.DataSource {
         id: fixer
         engine: "executable"
-        readonly property string cmd: "bash '" + Qt.resolvedUrl("../keyboard/toggle.sh").toString().replace("file://", "") + "' fix-hangul"
+        readonly property string cmd: script + " fix-hangul"
+        readonly property string script: "bash '" + Qt.resolvedUrl("../keyboard/toggle.sh").toString().replace("file://", "") + "'"
         onNewData: src => disconnectSource(src)
-        Component.onCompleted: connectSource(cmd)
+        Component.onCompleted: connectSource(script + " login")
     }
     onExpandedChanged: if (expanded) fixer.connectSource(fixer.cmd)
 
@@ -93,14 +94,21 @@ PlasmoidItem {
     property var tiles: []
     property var watched: []
     Component { id: tileMaker; TaskTile {} }
+    // 아이콘은 옆으로 끌 때만 옮겨지게. 위로 밀면 끌기가 시작되어 쓸어올리기가 끊김
+    property var drags: []
+    function sidewaysOnly(task) {
+        const frame = Array.from(task.children).find(i => i.basePrefix !== undefined)
+        for (const h of Array.from(frame ? frame.data : [])) if (h && h.yAxis !== undefined && h.xAxis !== undefined && h.yAxis.enabled) { h.yAxis.enabled = false; drags.push(h) }
+    }
     function dress() {
-        tiles = tiles.filter(t => t && t.icon)
+        tiles = tiles.filter(t => t && t.icon); drags = drags.filter(h => h)
         const walk = (o, depth) => {
             if (!o || depth > 12) return
             for (const c of Array.from(o.children)) {
                 if (typeof c.adjustMargin === "function") {          // 작업 하나의 아이콘 자리
                     const task = c.parent, list = task ? task.parent : null
                     if (list && watched.indexOf(list) < 0) { watched.push(list); list.childrenChanged.connect(() => dressLater.restart()) }
+                    if (task) sidewaysOnly(task)
                     const icon = Array.from(c.children).find(i => i.source !== undefined && i.isMask !== undefined && i.roundToIconSize !== undefined)
                     if (icon && !tiles.some(t => t.icon === icon)) tiles.push(tileMaker.createObject(c, { icon: icon, frame: Array.from(task.children).find(i => i.basePrefix !== undefined && i.imagePath !== undefined) || null }))
                 } else walk(c, depth + 1)
@@ -114,7 +122,34 @@ PlasmoidItem {
     }
     Timer { id: dressLater; interval: 60; onTriggered: root.dress() }
     Timer { property int tries: 0; interval: 500; running: true; repeat: true; onTriggered: if (root.dress() && ++tries > 5 || ++tries > 40) running = false }
-    Component.onDestruction: tiles.forEach(t => { try { t.destroy() } catch (e) {} })
+    Component.onDestruction: { if (swipe) swipe.destroy(); drags.forEach(h => { try { h.yAxis.enabled = true } catch (e) {} }); tiles.forEach(t => { try { t.destroy() } catch (e) {} }) }
+
+    // 작업 표시줄 어디에서든 손가락으로 쓸어올리면 열린 앱 보기. 누름은 가로채지 않으므로 아이콘은 그대로 눌림
+    // (KWin의 아래쪽 가장자리 제스처는 화면의 40%를 밀어야 열리고 맨 아래 누름을 가져가서 쓰지 않음)
+    property Item swipe: null
+    function openApps() {
+        root.expanded = false          // 열려 있던 제어 센터와 시작 메뉴는 닫음
+        const button = drawer && drawer.applet ? drawer.applet.compactRepresentationItem : null
+        if (button && button.dashWindow && button.dashWindow.open) button.dashWindow.open = false
+        fixer.connectSource("qdbus6 org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut Overview")
+    }
+    Component { id: swipeMaker
+        Item {
+            anchors.fill: parent; z: 100000
+            PointHandler {
+                property real up: 0          // 손을 떼는 순간 앱 보기를 엶. 떼기 전에 열면 그 자리의 앱이 바로 골라짐
+                acceptedDevices: PointerDevice.TouchScreen
+                onPointChanged: if (active) { const d = point.pressPosition.y - point.position.y; up = Math.abs(point.position.x - point.pressPosition.x) > d ? 0 : d }
+                onCanceled: up = 0
+                onActiveChanged: {
+                    if (!active && up >= 45) root.openApps()
+                    up = 0
+                }
+            }
+        }
+    }
+    readonly property Item panelRoot: Window.window ? Window.window.contentItem : null
+    onPanelRootChanged: { if (swipe) swipe.destroy(); swipe = panelRoot && Plasmoid.location === PlasmaCore.Types.BottomEdge ? swipeMaker.createObject(panelRoot) : null }
 
     // 메타 키처럼 시작 메뉴를 부르는 것은 앱 서랍으로 넘김
     Connections {

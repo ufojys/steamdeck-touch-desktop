@@ -12,6 +12,7 @@ want=$(state get scale 1); had=$(state get hadDrawer False)
 systemctl --user stop touch-keyboard.service 2>/dev/null
 [ -f $C/code/feel.sh ] && bash $C/code/feel.sh remove
 [ -f $C/keyboard/steamx.sh ] && bash $C/keyboard/steamx.sh remove
+[ -f $C/code/osd.sh ] && bash $C/code/osd.sh free
 rm -rf "$HOME/.cache/touch-keyboard"   # 일본어 후보 색인과 키보드 설정
 [ -f $F/glass/glass.sh ] && bash $F/glass/glass.sh off quiet
 state restore

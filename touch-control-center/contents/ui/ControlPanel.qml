@@ -1,11 +1,13 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQml
 import org.kde.plasma.components as PC3
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasma5support as P5Support
 import org.kde.plasma.workspace.dbus as DBus
 import org.kde.plasma.networkmanagement as NM
 import org.kde.plasma.private.brightnesscontrolplugin as Bright
+import org.kde.plasma.private.volume as PA
 import "../keyboard"
 
 Item {
@@ -34,7 +36,11 @@ Item {
     property var menuStack: []      // [{title, svc, path, items}]
     property int monthOffset: 0
 
-    onActiveChanged: if (active) { menuStack = []; monthOffset = 0; refresh() }
+    onActiveChanged: {
+        if (active) { osdBack.stop(); sh.run(osdScript + "hold"); menuStack = []; monthOffset = 0; refresh() }
+        else osdBack.restart()
+    }
+    Timer { id: osdBack; interval: 1000; onTriggered: sh.run(panel.osdScript + "free") }      // 마지막 음량 변경까지 지나간 뒤에
     Component.onCompleted: if (active) refresh()
     Timer { interval: 3000; repeat: true; running: panel.active; onTriggered: panel.refresh() }
 
@@ -54,20 +60,35 @@ Item {
         sh.run(kbScript + "status", o => kbOpen = o === "active")
         sh.run(modeScript + "status", o => touchMode = o === "touch")
         sh.run("ibus engine", o => { hangul = o === "hangul"; japanese = o === "touch-ja" })
-        if (!volSlider.busy) sh.run("wpctl get-volume @DEFAULT_AUDIO_SINK@", o => {
-            const m = o.match(/([\d.]+)/); if (m && !volSlider.busy) { volume = Math.round(parseFloat(m[1]) * 100); Qt.callLater(() => volumeKnown = true) }
-            muted = o.indexOf("MUTED") >= 0
-        })
+        readVolume()
         call(DBus.SystemBus, "org.bluez", "/org/bluez/hci0", "org.freedesktop.DBus.Properties", "Get",
              [new DBus.string("org.bluez.Adapter1"), new DBus.string("Powered")], "(ss)", r => btOn = !r.isError && plain(r.value) === true)
         refreshApps()
         refreshed()
+    }
+    function readVolume() {
+        if (!volSlider.busy) sh.run("wpctl get-volume @DEFAULT_AUDIO_SINK@", o => {
+            const m = o.match(/([\d.]+)/); if (m && !volSlider.busy) { volume = Math.round(parseFloat(m[1]) * 100); Qt.callLater(() => volumeKnown = true) }
+            muted = o.indexOf("MUTED") >= 0
+        })
+    }
+    // 음량 버튼 등 밖에서 바뀐 음량을 바로 막대에 보임
+    Timer { id: volSoon; interval: 40; onTriggered: panel.readVolume() }
+    Instantiator {
+        model: PA.SinkModel {}
+        delegate: Connections {
+            required property var model
+            target: model.PulseObject
+            function onVolumeChanged() { if (panel.active) volSoon.start() }
+            function onMutedChanged() { if (panel.active) volSoon.start() }
+        }
     }
     NM.EnabledConnections { id: net }
     NM.Handler { id: netHandler }
     NM.ConnectionIcon { id: netIcon }
     Bright.ScreenBrightnessControl { id: bright; isSilent: true }
     readonly property string kbScript: "bash '" + decodeURIComponent(String(Qt.resolvedUrl("../keyboard/toggle.sh")).replace("file://", "")) + "' "
+    readonly property string osdScript: "bash '" + decodeURIComponent(String(Qt.resolvedUrl("../code/osd.sh")).replace("file://", "")) + "' "
     readonly property string modeScript: "bash '" + decodeURIComponent(String(Qt.resolvedUrl("../code/mode.sh")).replace("file://", "")) + "' "
 
     // ---------- 트레이 앱 (StatusNotifierItem) ----------
